@@ -3,6 +3,10 @@ name = "lanebag-static"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+inline-lane = []
+
 [dependencies]
 triomphe = "0.1"
 

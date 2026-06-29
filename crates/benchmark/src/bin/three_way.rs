@@ -111,28 +111,34 @@ fn main() {
                         );
                     }};
                 }
-                if batch == 1 {
-                    run_cap!(1, "lanebag", lanebag_bench_cap);
-                    // lb-static cap sweep: use N = cap + 1 via fixed instantiations
-                    {
-                        let (t, tot) = lanebag_static_bench_cap::<1, 1025>(np);
+                macro_rules! run_static_cap {
+                    ($b:literal, $n:literal) => {{
+                        let (t, tot) = lanebag_static_bench_cap::<$b, $n>(np);
                         let ms = t.as_secs_f64() * 1e3;
                         let tp = tot as f64 / t.as_secs_f64() / 1e6;
                         println!(
                             "  {:>6}  {:<22}  {:>2}  {:>9.3}  {:>14.2}",
                             cap, "lanebag-static", np, ms, tp
                         );
+                    }};
+                }
+                if batch == 1 {
+                    run_cap!(1, "lanebag", lanebag_bench_cap);
+                    match cap {
+                        1024   => run_static_cap!(1, 1025),
+                        4096   => run_static_cap!(1, 4097),
+                        16384  => run_static_cap!(1, 16385),
+                        65536  => run_static_cap!(1, 65537),
+                        _      => unreachable!(),
                     }
                 } else {
                     run_cap!(8, "lanebag", lanebag_bench_cap);
-                    {
-                        let (t, tot) = lanebag_static_bench_cap::<8, 1025>(np);
-                        let ms = t.as_secs_f64() * 1e3;
-                        let tp = tot as f64 / t.as_secs_f64() / 1e6;
-                        println!(
-                            "  {:>6}  {:<22}  {:>2}  {:>9.3}  {:>14.2}",
-                            cap, "lanebag-static", np, ms, tp
-                        );
+                    match cap {
+                        1024   => run_static_cap!(8, 1025),
+                        4096   => run_static_cap!(8, 4097),
+                        16384  => run_static_cap!(8, 16385),
+                        65536  => run_static_cap!(8, 65537),
+                        _      => unreachable!(),
                     }
                 }
             }

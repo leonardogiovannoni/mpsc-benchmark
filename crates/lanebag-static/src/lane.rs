@@ -95,19 +95,30 @@ impl<T, const N: usize> Lane<T, N> {
     /// Returns `Box<Lane<T, N>>` to avoid a large stack frame.
     pub(crate) fn new() -> Box<Self> {
         assert!(N >= 2, "Lane storage size N must be at least 2 (capacity >= 1)");
+        let mut boxed = Box::<Self>::new_uninit();
+        unsafe { Self::init_at(boxed.as_mut_ptr()); }
+        unsafe { boxed.assume_init() }
+    }
+
+    /// Initialise a Lane at the given address, in-place.
+    ///
+    /// # Safety
+    /// `ptr` must point to valid, sufficiently aligned, writable memory
+    /// of size `size_of::<Lane<T, N>>()`.  The `data` field is left
+    /// uninitialised (valid because it is `[UnsafeCell<MaybeUninit<T>>; N]`).
+    pub(crate) unsafe fn init_at(ptr: *mut Lane<T, N>) {
         let id = LaneId::new(
             NEXT_LANE_ID
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |x| x.checked_add(1))
                 .expect("too many lanebag-static MPSC lanes"),
         );
-        let mut boxed = Box::<Self>::new_uninit();
+        // SAFETY: `ptr` points to valid, writable memory.  We write each
+        // field through `addr_of_mut!` to avoid creating intermediate
+        // references to partially-initialised memory.
         unsafe {
-            let p = boxed.as_mut_ptr();
-            ptr::addr_of_mut!((*p).id).write(id);
-            ptr::addr_of_mut!((*p).write_index).write(Padded64(AtomicUsize::new(0)));
-            ptr::addr_of_mut!((*p).read_index).write(Padded64(AtomicUsize::new(0)));
-            // `data` is [UnsafeCell<MaybeUninit<T>>; N] — valid uninitialised.
-            boxed.assume_init()
+            ptr::addr_of_mut!((*ptr).id).write(id);
+            ptr::addr_of_mut!((*ptr).write_index).write(Padded64(AtomicUsize::new(0)));
+            ptr::addr_of_mut!((*ptr).read_index).write(Padded64(AtomicUsize::new(0)));
         }
     }
 

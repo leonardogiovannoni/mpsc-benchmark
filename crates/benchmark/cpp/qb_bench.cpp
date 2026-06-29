@@ -26,9 +26,10 @@
 #include <thread>
 #include <vector>
 
-// Per-batch ring capacity: MAX_ITEMS_PER_LANE / BATCH = 65536 / BATCH.
-// Matches the fixed-footprint methodology used in the Rust three_way bench.
-static constexpr std::size_t LANE_CAP       = 65536; // batch/1 cap (= MAX_ITEMS_PER_LANE)
+// Total scalar items buffered per lane, constant across all batch sizes.
+// Ring slot count per batch = MAX_ITEMS_PER_LANE / BATCH so the byte
+// footprint per lane is constant, matching the Rust three_way bench.
+static constexpr std::size_t MAX_ITEMS_PER_LANE = 65536;
 static constexpr uint64_t    ITEMS_PER_PROD = 10'000'000;
 static constexpr int         SAMPLES        = 20;
 static constexpr int         WARM_UP        = 3;
@@ -46,15 +47,11 @@ static inline void black_box(uint64_t v) noexcept {
     __asm__ volatile("" :: "r"(v) : "memory");
 }
 
-template <std::size_t BATCH>
-static long long run_once(std::size_t nb_prods, std::size_t cap) {
+template <std::size_t BATCH, std::size_t CAP>
+static long long run_once(std::size_t nb_prods) {
     using Payload = std::array<uint64_t, BATCH>;
-    using Ring    = qb::lockfree::mpsc::ringbuffer<Payload, LANE_CAP, 0>;
+    using Ring    = qb::lockfree::mpsc::ringbuffer<Payload, CAP, 0>;
 
-    // cap is the per-lane slot count (MAX_ITEMS_PER_LANE / BATCH).
-    // The qb ring uses a compile-time LANE_CAP; we over-provision at 65536
-    // and the fill level is naturally bounded by ITEMS_PER_PROD.
-    (void)cap; // slot count metadata only; qb ring cap is a compile-time param
     Ring ring(nb_prods);
     const uint64_t batches   = ITEMS_PER_PROD / BATCH;
     const uint64_t total_sc  = batches * BATCH * static_cast<uint64_t>(nb_prods);
@@ -100,11 +97,12 @@ int main() {
 
 #define RUN_BATCH(B)                                                                  \
     for (std::size_t np : PROD_COUNTS) {                                              \
-        const std::size_t cap = LANE_CAP / (B);  /* MAX_ITEMS_PER_LANE / BATCH */    \
+        constexpr std::size_t CAP = MAX_ITEMS_PER_LANE / (B);                         \
         const uint64_t total = (ITEMS_PER_PROD / (B)) * (B) * np;                    \
-        run_once<(B)>(np, cap); /* warm-up */                                         \
+        run_once<(B), CAP>(np); /* warm-up */                                         \
         long long samp[SAMPLES - WARM_UP];                                            \
-        for (int i = 0; i < SAMPLES - WARM_UP; ++i) samp[i] = run_once<(B)>(np, cap); \
+        for (int i = 0; i < SAMPLES - WARM_UP; ++i)                                   \
+            samp[i] = run_once<(B), CAP>(np);                                         \
         double med   = median_ns(samp, SAMPLES - WARM_UP);                           \
         double ms    = med / 1e6;                                                     \
         double thrpt = static_cast<double>(total) / (med / 1e9) / 1e6;               \

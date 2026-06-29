@@ -59,24 +59,24 @@ fn main() {
         header();
 
         macro_rules! run {
-            ($b:literal) => {{
+            ($b:literal, $n:literal) => {{
                 for &np in PROD_COUNTS {
                     let lb_name = format!("lanebag/batch/{}/{}", $b, np);
                     let (t, tot) = lanebag_bench_cap::<$b>(np, ring_slots);
                     print_row(&lb_name, t, tot);
 
                     let lbs_name = format!("lb_static/batch/{}/{}", $b, np);
-                    let (t, tot) = lanebag_static_bench_cap::<$b>(np, ring_slots);
+                    let (t, tot) = lanebag_static_bench_cap::<$b, $n>(np);
                     print_row(&lbs_name, t, tot);
                 }
             }};
         }
 
         match batch {
-            1  => run!(1),
-            8  => run!(8),
-            16 => run!(16),
-            32 => run!(32),
+            1  => run!(1, 65537),
+            8  => run!(8, 8193),
+            16 => run!(16, 4097),
+            32 => run!(32, 2049),
             _  => unreachable!(),
         }
 

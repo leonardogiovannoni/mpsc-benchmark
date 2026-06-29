@@ -69,7 +69,23 @@ use triomphe::Arc;
 /// let (mut consumer, producer) = channel::<u32, 1025>();
 /// ```
 pub fn channel<T: Send, const N: usize>() -> (Consumer<T, N>, Producer<T, N>) {
+    #[cfg(not(feature = "inline-lane"))]
     let shared = Arc::new(Shared::new());
+
+    #[cfg(feature = "inline-lane")]
+    let shared = {
+        // Allocate the `Arc` on the heap with `UniqueArc::new_uninit()` and
+        // initialize `Shared` in place — no stack involvement, avoiding
+        // stack overflow from the ~64 MiB `[MaybeUninit<Lane>; MAX_LANES]`
+        // array.
+        use triomphe::UniqueArc;
+        use std::mem::MaybeUninit;
+        let mut arc: UniqueArc<MaybeUninit<Shared<T, N>>> = UniqueArc::new_uninit();
+        unsafe { Shared::init_at(arc.as_ptr() as *mut Shared<T, N>); }
+        let arc: UniqueArc<Shared<T, N>> = unsafe { UniqueArc::assume_init(arc) };
+        arc.shareable()
+    };
+
     let consumer = Consumer::new(Arc::clone(&shared));
     let producer = Producer::new(shared);
     (consumer, producer)

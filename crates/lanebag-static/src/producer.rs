@@ -1,30 +1,34 @@
 use std::cell::UnsafeCell;
 
 use crate::lane::{Lane, LaneId};
-use crate::registry::LaneIndex;
 use crate::shared::Shared;
 use triomphe::Arc;
 
-struct LastLaneCache {
+struct LastLaneCache<T: Send, const N: usize> {
     thread_id: usize,
-    lane_index: LaneIndex,
+    lane_ptr: *const Lane<T, N>,
 }
 
-impl LastLaneCache {
+// SAFETY: `Lane<T, N>` is `Send + Sync`; the raw pointer is valid for the
+// lifetime of the channel.  The cache is only accessed from the thread that
+// owns the `Producer` handle (`Producer` is `!Sync`).
+unsafe impl<T: Send, const N: usize> Send for LastLaneCache<T, N> {}
+
+impl<T: Send, const N: usize> LastLaneCache<T, N> {
     const EMPTY_THREAD_ID: usize = usize::MAX;
 
     #[inline]
     fn empty() -> Self {
         Self {
             thread_id: Self::EMPTY_THREAD_ID,
-            lane_index: 0,
+            lane_ptr: std::ptr::null(),
         }
     }
 
     #[inline]
-    fn replace(&mut self, thread_id: usize, lane_index: LaneIndex) {
+    fn replace(&mut self, thread_id: usize, lane_ptr: *const Lane<T, N>) {
         self.thread_id = thread_id;
-        self.lane_index = lane_index;
+        self.lane_ptr = lane_ptr;
     }
 }
 
@@ -36,7 +40,7 @@ impl LastLaneCache {
 /// never retired in lanebag-static.
 pub struct Producer<T: Send, const N: usize> {
     pub(crate) shared: Arc<Shared<T, N>>,
-    last_lane_cache: UnsafeCell<LastLaneCache>,
+    last_lane_cache: UnsafeCell<LastLaneCache<T, N>>,
 }
 
 impl<T: Send, const N: usize> Clone for Producer<T, N> {
@@ -64,26 +68,29 @@ impl<T: Send, const N: usize> Producer<T, N> {
             // concurrently through shared references.
             let entry = unsafe { &*self.last_lane_cache.get() };
             if entry.thread_id == thread_id {
-                return func(self.shared.lanes.get(entry.lane_index));
+                // SAFETY: the cached pointer was obtained from the registry and
+                // is valid for the lifetime of the channel.
+                return func(unsafe { &*entry.lane_ptr });
             }
         }
 
-        let lane_index = self.get_lane_slow(thread_id);
-        func(self.shared.lanes.get(lane_index))
+        let lane_ptr = self.get_lane_slow(thread_id);
+        func(unsafe { &*lane_ptr })
     }
 
     #[inline]
-    fn store_last_lane_cache(&self, thread_id: usize, lane_index: LaneIndex) {
+    fn store_last_lane_cache(&self, thread_id: usize, lane_ptr: *const Lane<T, N>) {
         // SAFETY: see `with_lane`. This mutates only this non-`Sync` producer's
         // private cache.
-        unsafe { (&mut *self.last_lane_cache.get()).replace(thread_id, lane_index) };
+        unsafe { (&mut *self.last_lane_cache.get()).replace(thread_id, lane_ptr) };
     }
 
     #[cold]
-    fn get_lane_slow(&self, thread_id: usize) -> LaneIndex {
+    fn get_lane_slow(&self, thread_id: usize) -> *const Lane<T, N> {
         let lane_index = self.shared.acquire_thread_lane(thread_id);
-        self.store_last_lane_cache(thread_id, lane_index);
-        lane_index
+        let lane_ptr = self.shared.lanes.get(lane_index) as *const Lane<T, N>;
+        self.store_last_lane_cache(thread_id, lane_ptr);
+        lane_ptr
     }
 
     /// Enqueue one item. Returns `false` if this thread's lane is full.
@@ -126,7 +133,8 @@ impl<T: Send, const N: usize> Producer<T, N> {
             // SAFETY: see `with_lane`.
             let entry = unsafe { &*self.last_lane_cache.get() };
             if entry.thread_id == thread_id {
-                return Some(self.shared.lanes.get(entry.lane_index).id());
+                // SAFETY: cached pointer is valid for the channel's lifetime.
+                return Some(unsafe { &*entry.lane_ptr }.id());
             }
         }
 
