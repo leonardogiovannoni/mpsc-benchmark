@@ -1,0 +1,55 @@
+[package]
+name = "mpsc-benchmark"
+version = "0.1.0"
+edition = "2024"
+
+# ── Features ──────────────────────────────────────────────────────────────────
+[features]
+
+# ── Dependencies ──────────────────────────────────────────────────────────────
+[dependencies]
+lanebag        = { path = "../../../lanebag" }
+lanebag-static = { path = "../lanebag-static" }
+qb-rs          = { path = "../qb-rs" }
+rtrb           = "0.3.4"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[build-dependencies]
+cc = "1"
+
+# ── Standalone bench binaries ─────────────────────────────────────────────────
+[[bin]]
+name = "three_way"
+path = "src/bin/three_way.rs"
+
+[[bin]]
+name = "fixed_capacity"
+path = "src/bin/fixed_capacity.rs"
+
+[[bin]]
+name = "grain_fixed_capacity"
+path = "src/bin/grain_fixed_capacity.rs"
+
+[[bin]]
+name = "consumer_cost"
+path = "src/bin/consumer_cost.rs"
+
+[[bin]]
+name = "producer_churn"
+path = "src/bin/producer_churn.rs"
+
+# ── Criterion bench harness ───────────────────────────────────────────────────
+[[bench]]
+name = "throughput"
+path = "benches/throughput.rs"
+harness = false
+
+[[bench]]
+name = "quick"
+path = "benches/quick.rs"
+harness = false
+
+[[bench]]
+name = "spsc_ceiling"
+path = "benches/spsc_ceiling.rs"
+harness = false

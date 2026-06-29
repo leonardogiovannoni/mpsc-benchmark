@@ -1,0 +1,222 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usetikzlibrary{arrows.meta,calc,matrix,positioning}
+
+\begin{document}
+
+% ============================================================
+% Global geometry (tune only these)
+% ============================================================
+\newcommand{\LaneW}{1.75cm}
+\newcommand{\RegH}{0.82cm}
+\newcommand{\RegistryGap}{3.0cm}
+
+\newcommand{\RingOuter}{0.86cm}
+\newcommand{\RingInner}{0.66cm}
+\newcommand{\RingLabelRadius}{1.18cm}
+\newcommand{\HeadPortSep}{0.17cm}
+
+\newcommand{\RegToRing}{2.95cm}
+\newcommand{\RingSep}{3.75cm}
+\newcommand{\ProducerDrop}{1.55cm}
+
+\newcommand{\QOneShift}{1.15cm} % horizontal shift from oldreg.south west to q1
+\newcommand{\ConsumerGap}{2.2cm}
+\newcommand{\TitleGap}{0.18cm}
+
+% vertical routing levels
+\newcommand{\OldDropA}{0.95cm}
+\newcommand{\OldDropB}{1.18cm}
+\newcommand{\OldDropC}{0.70cm}
+
+\newcommand{\NewDropA}{0.55cm}
+\newcommand{\NewDropB}{0.90cm}
+\newcommand{\NewDropC}{1.25cm}
+\newcommand{\NewDropD}{0.95cm}
+
+\begin{tikzpicture}[
+    >=Latex,
+    line cap=round,
+    line join=round,
+    font=\large,
+    oldlink/.style={dashed,-{Latex[length=2mm]}},
+    newlink/.style={-{Latex[length=2mm]}},
+    cow/.style={-{Latex[length=3mm]},very thick},
+    producer/.style={
+        circle,
+        draw,
+        minimum size=0.92cm,
+        inner sep=0pt
+    },
+    consumer/.style={
+        circle,
+        draw,
+        minimum size=0.98cm,
+        inner sep=0pt
+    },
+    lane cell/.style={
+        draw,
+        minimum width=\LaneW,
+        minimum height=\RegH,
+        inner sep=0pt,
+        anchor=center
+    },
+    old registry/.style={
+        matrix of nodes,
+        nodes={lane cell,dashed},
+        column sep=-\pgflinewidth,
+        row sep=0pt
+    },
+    new registry/.style={
+        matrix of nodes,
+        nodes={lane cell},
+        column sep=-\pgflinewidth,
+        row sep=0pt
+    }
+]
+
+% ============================================================
+% Reusable SPSC ring
+% ============================================================
+\tikzset{
+    pics/ring/.style args={#1}{
+        code={
+            \coordinate (-center) at (0,0);
+            \coordinate (-headOldPort) at (-\HeadPortSep,\RingOuter);
+            \coordinate (-headNewPort) at ( \HeadPortSep,\RingOuter);
+            \coordinate (-tailPort)    at (0,-\RingOuter);
+
+            \draw (0,0) circle (\RingOuter);
+            \draw (0,0) circle (\RingInner);
+
+            \foreach \a in {0,45,90,135,180,225,270,315} {
+                \draw (\a:\RingInner) -- (\a:\RingOuter);
+            }
+
+            \node[font=\footnotesize] at (0,0) {$\mathrm{ref}=#1$};
+
+            % \node at (90:\RingLabelRadius) {Head};
+            % \draw[->]
+            %     ($(90:\RingOuter)+(-0.22cm,0.14cm)$)
+            %     -- ++(0.44cm,0);
+
+            % \node at (-90:\RingLabelRadius) {Tail};
+            % \draw[->]
+            %     ($(-90:\RingOuter)+(0.22cm,-0.14cm)$)
+            %     -- ++(-0.44cm,0);
+        }
+    }
+}
+
+% ============================================================
+% Registries at the SAME HEIGHT
+% ============================================================
+\matrix (oldreg) [old registry] {
+    $\mathrm{lane}_1$ &
+    $\mathrm{lane}_2$ &
+    $\mathrm{lane}_3$ \\
+};
+
+\matrix (newreg) [new registry, anchor=west]
+    at ($(oldreg.east)+(\RegistryGap,0)$) {
+    $\mathrm{lane}_1$ &
+    $\mathrm{lane}_2$ &
+    $\mathrm{lane}_3$ &
+    $\mathrm{lane}_4$ \\
+};
+
+\node[above=\TitleGap of oldreg] {\textbf{Old registry}};
+\node[above=\TitleGap of newreg] {\textbf{New registry}};
+
+\draw[cow]
+    (oldreg.east) -- (newreg.west)
+    node[midway,above=1.2mm,fill=white,inner sep=1pt] {copy-on-write};
+
+% ============================================================
+% Ring row
+% ============================================================
+\coordinate (qrowstart) at ($(oldreg.south west)+(\QOneShift,-\RegToRing)$);
+
+\pic (q1) at (qrowstart) {ring={3}};
+\pic (q2) at ($(q1-center)+(\RingSep,0)$) {ring={3}};
+\pic (q3) at ($(q2-center)+(\RingSep,0)$) {ring={3}};
+\pic (q4) at ($(q3-center)+(\RingSep,0)$) {ring={2}};
+
+% ============================================================
+% Consumer
+% ============================================================
+\node[consumer, left=\ConsumerGap of oldreg.west] (consumer) {C};
+
+% \node[align=center, below=0.18cm of consumer] {
+%     consumer\\
+%     still scans\\
+%     old snapshot
+% };
+
+\draw[oldlink]
+    (consumer.east) -- (oldreg.west);
+
+% ============================================================
+% Producers
+% ============================================================
+\node[producer] (p1) at ($(q1-tailPort)+(0,-\ProducerDrop)$) {$P$};
+\node[producer] (p2) at ($(q2-tailPort)+(0,-\ProducerDrop)$) {$P$};
+\node[producer] (p3) at ($(q3-tailPort)+(0,-\ProducerDrop)$) {$P$};
+\node[producer] (p4) at ($(q4-tailPort)+(0,-\ProducerDrop)$) {$P_{\mathrm{new}}$};
+
+\draw[newlink] (p1.north) -- (q1-tailPort);
+\draw[newlink] (p2.north) -- (q2-tailPort);
+\draw[newlink] (p3.north) -- (q3-tailPort);
+\draw[newlink] (p4.north) -- (q4-tailPort);
+
+% ============================================================
+% Old snapshot links (dashed)
+% ============================================================
+\draw[oldlink]
+    (oldreg-1-1.south)
+    -- ++(0,-\OldDropA)
+    -| (q1-headOldPort);
+
+\draw[oldlink]
+    (oldreg-1-2.south)
+    -- ++(0,-\OldDropB)
+    -| (q2-headOldPort);
+
+\draw[oldlink]
+    (oldreg-1-3.south)
+    -- ++(0,-\OldDropC)
+    -| (q3-headOldPort);
+
+% ============================================================
+% New snapshot links (solid)
+% ============================================================
+\draw[newlink]
+    (newreg-1-1.south)
+    -- ++(0,-\NewDropA)
+    -| (q1-headNewPort);
+
+\draw[newlink]
+    (newreg-1-2.south)
+    -- ++(0,-\NewDropB)
+    -| (q2-headNewPort);
+
+\draw[newlink]
+    (newreg-1-3.south)
+    -- ++(0,-\NewDropC)
+    -| (q3-headNewPort);
+
+% \draw[newlink]
+%     (newreg-1-4.south)
+%     -- ++(0,-\NewDropD)
+%     -| (q4-headNewPort);
+\coordinate (lane4bendA) at ($(newreg-1-4.south)+(0,-\NewDropD)$);
+\coordinate (lane4bendB) at ($(q4-headNewPort)+(0,0.6cm)$);
+
+\draw[newlink]
+    (newreg-1-4.south)
+    -- (lane4bendA)
+    -- (lane4bendB -| lane4bendA)
+    -- (lane4bendB)
+    -- (q4-headNewPort);
+\end{tikzpicture}
+
+\end{document}

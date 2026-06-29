@@ -1,0 +1,11 @@
+[build]
+rustflags = [
+    "-Clinker=clang++",
+    "-Clink-arg=-fuse-ld=/var/home/leonardogiovannoni/Src/Concurrency/mpsc_qs/mpsc-benchmark/.cargo/bin/ld.lld",
+    "-Clinker-plugin-lto",
+    "-Clto=fat",
+    "-Ccodegen-units=1",
+    "-Cembed-bitcode=yes",
+    "-Ctarget-cpu=native",
+    "-Zdylib-lto",
+]

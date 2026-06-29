@@ -1,0 +1,28 @@
+[package]
+name = "qb-rs"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "qb_rs"
+
+[features]
+# Builds the generated C++ bridge with LLVM bitcode enabled. To get actual
+# cross-language LTO, the final Rust link must also use a compatible LLVM linker
+# setup, for example clang/lld plus `-Clinker-plugin-lto`.
+default = ["cxx-lto"]
+cxx-lto = []
+
+[build-dependencies]
+cc = "1"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "mpsc"
+path = "../../old/benches/qb_rs_mpsc.rs"
+harness = false

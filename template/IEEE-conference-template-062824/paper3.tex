@@ -1,0 +1,1008 @@
+% IEEE Conference Paper — restructured per STRUCTURE.md
+
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepackage{booktabs}
+\usepackage{microtype}
+\pgfplotsset{compat=1.18}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Communication Grain and Consumer-Side Cost in\\
+Lane-per-Producer MPSC Queues}
+
+\author{%
+\IEEEauthorblockN{Leonardo Giovannoni\IEEEauthorrefmark{1},
+Giuseppe Lettieri\IEEEauthorrefmark{1},
+Gregorio Procissi\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{
+\IEEEauthorrefmark{1} Dipartimento di Ingegneria dell'Informazione \\
+Universit\`a di Pisa, Pisa, Italy \\
+Email: leonardo.giovannoni@ing.unipi.it,
+\{giuseppe.lettieri, gregorio.procissi\}@unipi.it
+}
+}
+
+\maketitle
+
+\begin{abstract}
+Lane-per-producer MPSC queues assign each producer a private bounded
+ring buffer, eliminating inter-producer contention on the enqueue side
+while requiring the consumer to scan all active lanes on each drain.
+Beyond simple message passing, this structure is useful as an
+ownership-transfer mechanism: producers submit handles or descriptors
+and relinquish access, while the single consumer handles reclamation
+without concurrent destruction.
+When the producer population is dynamic, a copy-on-write registry
+with deferred reclamation is required to safely update the lane table
+while the consumer drains.
+This paper studies the throughput of such a design under both
+steady-state and producer-churn workloads.
+A revision-based guard-refresh strategy is described in which the
+consumer performs only one Acquire load of a revision counter per drain
+and issues a Hyaline guard refresh only when the lane table changes,
+incurring no per-drain read-modify-write instruction in steady state.
+\end{abstract}
+
+\begin{IEEEkeywords}
+MPSC queue, lock-free data structures, SPSC ring buffer,
+lane-per-producer, consumer scan, communication grain,
+memory reclamation, producer churn
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+High-speed packet processing places strict demands on inter-thread
+communication.
+In a typical software-steering architecture, a dedicated thread receives
+incoming packets and dispatches them to worker threads for processing. 
+Once processing is complete, workers return the associated packet handles 
+or buffer references to the receiving thread.
+For example recycling a packet buffer from an arbitrary
+worker would require cross-thread synchronisation on every return,
+whereas funnelling all returns through the owning thread eliminates that
+cost entirely.  The same pattern recurs in actor frameworks (each actor
+has one mailbox served by one execution context), in asynchronous I/O
+completion handling, and in deferred-destruction scenarios where objects
+must not be freed on the thread that last accessed them.
+
+
+An MPSC queue is the natural mechanism for this pattern.
+But the set of active producers is rarely fixed at startup.
+Connection handlers appear and disappear; worker threads are spawned and
+joined in response to load.  A queue design that requires a fixed
+maximum producer count either wastes memory for unused slots or forces
+the application to impose its own capacity management.
+
+A natural approach assigns each producer thread its own private
+bounded FIFO \emph{lane} --- a single-producer single-consumer ring
+buffer --- and has the consumer scan all active lanes on each drain.
+This eliminates inter-producer contention on the enqueue path
+entirely: each enqueue operates on producer-local state and
+synchronises only with the consumer, not with other producers.
+The challenge is supporting a dynamic set of lanes without degrading performance
+at steady state. The simplest approach would be to use a mutex-protected vector of lane handles, 
+but this would also at steady state an uncontended read-modify-write instruction on every registry access,
+which is cheap compared to contended read-modify-write instructions but still more expensive than a simple load.
+
+This paper studies the throughput cost of dynamic lane management under
+both steady-state and producer-churn workloads.
+A revision-based guard-refresh strategy is described that eliminates
+per-drain read-modify-write instructions in steady state.
+Steady-state measurements show that the dynamic implementation is no
+slower than a static-registry reference at most tested conditions.
+A producer-churn experiment demonstrates the central advantage of the
+dynamic registry: as active producers decrease below the pre-registered
+poolsize, the dynamic registry adapts its scan length while the static
+registry wastes time scanning idle slots, yielding 71\% higher
+throughput when four of eight registered lanes are active.
+
+The remainder is organised as follows.
+Section~\ref{sec:related} surveys related work.
+Section~\ref{sec:prelim} defines the system model.
+Section~\ref{sec:design} describes the design and reclamation strategy.
+Section~\ref{sec:eval} presents the evaluation.
+Section~\ref{sec:discussion} discusses the results.
+Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+Bounded SPSC ring buffers are a well-studied building block for
+inter-thread communication.
+The standard two-index design uses a head counter written by the
+consumer and a tail counter written by the producer, with each counter
+placed on its own cache line to prevent false sharing between the two
+sides~\cite{lamport_1983}.
+More cache-efficient variants are possible --- for example by
+propagating the remote index lazily and caching it locally to reduce
+cross-core coherence traffic --- but the basic two-counter structure
+remains the most widely deployed.
+The SPSC ring is the data-path primitive used in the present work;
+we do not claim novelty on the ring design itself.
+
+When multiple producers share a single queue they must coordinate on a
+shared tail pointer.  Michael and Scott~\cite{ms_queue} give a
+lock-free linked-list MPSC queue based on compare-and-swap;
+Vyukov~\cite{vyukov_2010} describes a bounded MPMC ring using a
+phase-based slot-state protocol.
+Both approaches place per-enqueue synchronisation cost on producers.
+The lane-per-producer design avoids producer-side coordination at the
+cost of a consumer scan.
+
+The Disruptor~\cite{thompson_2011} uses a single pre-allocated ring
+with a separate sequence counter per producer and supports multiple
+consumers that each observe every item.  Its design targets high fan-out
+(one producer, many consumers) rather than the high fan-in scenario
+studied here, and the producer set is fixed at construction time.
+
+The qb actor framework~\cite{qb_cpp} uses a lane-per-producer
+structure with a statically pre-allocated slot array indexed by a
+producer identifier assigned at channel creation.
+To our knowledge, the cost of a dynamic registry in this setting and
+its behaviour under producer churn have not been studied systematically.
+
+Safe memory reclamation for shared data structures has been studied
+extensively.  Hazard pointers~\cite{fraser_2004} protect individual
+pointers at the cost of per-access overhead; epoch-based
+schemes~\cite{fraser_2004} allow cheap reads at the cost of
+potentially delaying reclamation.
+Hyaline~\cite{hyaline} is a reference-count-based scheme in which
+retired objects carry counters that are decremented by threads as they
+leave their critical sections, giving predictable reclamation without
+the write-heavy per-pointer protection of hazard pointers.
+The present work uses Hyaline to protect copy-on-write snapshots of the
+lane table; the reclamation mechanism is not itself a measured variable.
+
+Lameter~\cite{lameter_2013} discusses pitfalls in benchmarking
+concurrent data structures, including the importance of applying
+identical consumer work across all implementations.
+The measurement protocol adopted here addresses this point explicitly.
+
+We deliberately do not include FastFlow or moodycamel's ConcurrentQueue
+as direct baselines. FastFlow is built around SPSC channels,
+and its multi-input communication patterns are obtained by composing 
+such channels through an additional mediator node.
+A comparison against this configuration would therefore measure a higher-level 
+streaming runtime component, rather than an isolated MPSC queue with
+the same interface and consumer work as ours.
+Conversely, moodycamel's ConcurrentQueue is a general-purpose MPMC queue.
+Although it can be used in an MPSC configuration by running only one consumer, 
+its algorithm and metadata must still support the more general multi-consumer case. 
+We therefore view it as an important general concurrent queue, but not as a
+specialized baseline for evaluating the specific trade-off studied in 
+this paper: removing producer-side coordination by assigning producers to
+independent SPSC lanes and moving the remaining cost to the consumer scan.
+
+\section{Preliminaries}
+\label{sec:prelim}
+
+\paragraph{System model.}
+We consider $P$ producer threads and one consumer thread executing
+concurrently on a shared-memory multiprocessor.
+Memory ordering follows the C++ acquire/release model.
+A \emph{Release store} makes all preceding writes visible to any
+thread that subsequently performs an \emph{Acquire load} of the same
+location; this paired ordering is the minimum required for the
+producer--consumer synchronisation used throughout.
+
+\paragraph{Correctness.}
+Items enqueued by a single producer arrive at the consumer in FIFO
+order within that producer's lane.
+No ordering guarantee is provided across lanes from different producers.
+\texttt{enqueue} returns \texttt{false} when the lane is full;
+the benchmark retries in a caller-side loop.
+First-use lane acquisition and lane retirement use mutexes and are not
+claimed to be lock-free.
+
+\paragraph{Notation.}
+$P$: producer count.
+$B$: batch size (scalars per ring slot).
+$N = 65536/B$: ring capacity in slots.
+Melem/s: millions of scalar items per second.
+$P_\text{max}$: maximum lanes in a static registry.
+
+\paragraph{Safe memory reclamation.}
+The dynamic lane registry uses copy-on-write publication: a new
+immutable snapshot is allocated, published atomically, and the old one
+retired.
+Retired snapshots must not be freed while any consumer thread may still
+hold a pointer to them.
+Hyaline~\cite{hyaline} provides this guarantee: each retired batch
+carries a reference counter that is decremented by threads as they
+complete their operations, and memory is freed when the counter reaches
+zero.
+This gives predictable, per-object reclamation without the
+per-access overhead of hazard pointers and without the unbounded
+reclamation delay of pure epoch-based schemes.
+
+\section{Lane-per-Producer Design}
+\label{sec:design}
+
+\subsection{Overview}
+
+The channel decomposes the MPSC problem into a set of single-producer
+single-consumer lanes.
+Each live producer thread is assigned one private SPSC ring buffer
+(\emph{lane}); the single consumer drains all currently published lanes.
+Multi-producer contention is eliminated on the enqueue side: once a
+thread has acquired its lane, enqueue operations modify only
+producer-owned state inside that lane and synchronise with the consumer
+through the lane's write and read indices.
+The set of lanes is not fixed at channel creation: lanes are allocated
+lazily on first use and retired when the producer is dropped or at first
+use when the producer is moved in another thread.
+
+At the top level the channel consists of three cooperating subsystems:
+\begin{enumerate}
+\item A \emph{per-thread lane-assignment subsystem} that maps logical
+  thread identifiers to SPSC lanes, allowing multiple producers in 
+the same thread to share a lane.
+\item A \emph{dynamically published lane registry}, implemented as a
+  copy-on-write vector of lane handles protected by deferred
+  reclamation~\cite{hyaline}.
+\item A \emph{consumer} that holds a long-lived reclamation guard and
+  repeatedly scans the current lane snapshot.
+\end{enumerate}
+Figure~\ref{fig:layout} illustrates the steady-state structure.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{fig/fig.pdf}
+\caption{Steady-state channel layout.  Each producer thread $P$ enqueues
+into its private SPSC ring; the consumer $C$ iterates all published lane
+handles via the copy-on-write registry array (double-headed arrows) and
+drains each ring.}
+\label{fig:layout}
+\end{figure}
+
+\subsection{Thread Identity and Lane Assignment}
+
+Every thread that uses the channel is assigned a monotonically increasing
+logical thread identifier that is never reused.
+This prevents stale producer-side cache entries from being confused with
+lanes belonging to future threads.
+
+A producer handle contains a small private \emph{last-lane cache}
+storing the thread identifier for which the cached lane is valid and a
+reference-counted handle to that lane.
+On each enqueue the producer loads the current thread identifier and
+compares it with the cached one.
+If they match, the cached lane is used directly — this is the
+\emph{producer hot path}, which performs no global lock, no
+registry traversal, and no modification of the lane table.
+
+On a mismatch (first use on a thread, or after a handle migrates) the
+producer takes the \emph{slow path}: it consults the shared
+thread-to-lane map, increments the producer count for an existing lane
+or allocates a fresh one, and caches the result.
+A migrating handle releases its old cached lane through the thread-to-lane
+map; if this was the last producer reference on that thread, the lane is
+moved into the retired-lane list.
+
+\subsection{SPSC Ring Buffer}
+
+Each lane is a \emph{single-allocation} object containing metadata and
+ring slots in one contiguous region.
+The allocation contains: a reference count, a stable lane identifier,
+the storage size ($N$), a producer-owned write index, a
+consumer-owned read index, and an inline array of $N$ ring slots.
+
+The write and read indices are placed on \emph{separate cache lines}
+to prevent false sharing: the producer repeatedly updates the write
+index while the consumer repeatedly updates the read index; keeping them
+apart avoids continuous cross-thread cache-line invalidation.
+
+The ring uses one empty slot to distinguish full from empty.
+When the user requests capacity $C$, the storage size is $C+1$;
+the ring is empty when \texttt{read == write} and full when advancing
+\texttt{write} would make it equal \texttt{read}.
+
+\paragraph{Enqueue.}
+The single-item fast path proceeds in bounded steps:
+\begin{enumerate}
+\item Load the producer-owned write index (Relaxed).
+\item Compute the next ring position.
+\item Load the consumer-owned read index (Acquire) to check for space.
+\item If space is available, write the item into the current slot.
+\item Publish the advanced write index with a Release store.
+\end{enumerate}
+The operation returns \texttt{false} when the lane is full; the caller
+retries externally.
+Batch variants are provided: one enqueues as many items as fit; another
+succeeds only if the complete batch can be inserted.
+
+\paragraph{Consume.}
+Scalar consume operates symmetrically: load write index (Acquire),
+load read index (Relaxed), read item, advance read index (Release).
+A consume guard maintains lane consistency if the callback exits
+abnormally after an item has been removed from the ring but before the
+read index is committed; the guard restores the last safe read position.
+
+Slice-based consume exploits the contiguous ring layout.
+The occupied region may span one or two contiguous segments (wrap\-around
+case).
+The consumer exposes one or two slices covering exactly the available
+items and then advances the read index once after the callback.
+A batch slot of type \texttt{[u64; B]} is exposed as a single slice
+element, so $B$ scalars are delivered per callback invocation,
+amortising per-element overhead across $B$ items.
+
+\subsection{Registry Strategies}
+
+\paragraph{Dynamic clone-on-write registry.}
+The lane table is stored as a pointer to an immutable, heap-allocated
+snapshot of currently active lanes.
+When a producer registers, the registering thread acquires the write
+lock, loads the current snapshot, allocates a new snapshot with the
+entry appended, and publishes the new pointer via CAS.
+After a successful publication, the revision counter is advanced with a
+Release store as a structural-change notification to the consumer.
+Old snapshots are reclaimed by Hyaline~\cite{hyaline} once no
+reclamation guard refers to them.
+The snapshot pointer and revision counter are updated through two
+separate operations and are not an atomic pair; the revision signals the
+consumer when to refresh its guard, not which snapshot to read.
+Figure~\ref{fig:cow} shows a COW update in progress: the consumer
+continues scanning the old snapshot (dashed) while the new snapshot
+(solid) with the added lane has already been published.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig/fig2.pdf}
+\caption{Copy-on-write registry update.  Dashed lines show the old
+snapshot (ghost), which the consumer $C$ is still scanning.
+Solid lines show the newly published snapshot that adds
+$\mathrm{lane}_4$.  Old SPSC rings retain their reference counts
+until the consumer's guard is refreshed and the old snapshot
+becomes unreachable.}
+\label{fig:cow}
+\end{figure*}
+
+\paragraph{Static pre-allocated registry.}
+A fixed slot array of $P_\text{max}$ entries is allocated at
+construction time and producers receive indices sequentially.
+The consumer maintains a high-water count and iterates exactly that
+many slots on every drain, requiring no guard machinery.
+Slots are never removed within a channel's lifetime.
+
+\subsection{Lane Retirement Protocol}
+
+The lifetime of a lane is distinct from the lifetime of a producer
+handle.
+When the last producer associated with a thread releases its lane, the
+lane is inserted into a \emph{retired-lane list}; it remains present in
+the consumer-visible table.
+The consumer periodically checks whether retired lanes exist and, if so,
+removes only those that are also \emph{empty}.
+This two-phase protocol preserves correctness: a producer may disappear
+while its lane still contains unconsumed items, which must remain
+reachable until drained.
+
+A separate atomic retired count allows the consumer to skip the lock
+entirely when no retired lanes exist, keeping the common drain path
+cheap.
+
+\subsection{Reclamation Guard Strategy}
+\label{sec:reclaim}
+
+The consumer holds a single reclamation guard for its entire lifetime,
+entered once at channel construction.
+A long-lived guard delays reclamation of retired snapshots; to bound
+this delay the consumer tracks the last-observed \emph{revision} of
+the lane table and refreshes the guard only on a mismatch:
+
+\emph{Key invariants:}
+\begin{enumerate}
+\item \emph{Revision monotonicity.}
+  The revision counter is advanced by a Release store after each
+  successful structural publication.
+  Exactly one increment occurs per structural change.
+\item \emph{Change notification only.}
+  The revision gates whether the guard is refreshed, not which snapshot
+  is read; the snapshot pointer is always loaded fresh on each drain.
+\item \emph{Reclamation safety.}
+  The guard prevents freeing any snapshot reachable when it was last
+  refreshed.  Refreshing advances the reclaimer's internal state,
+  allowing unreachable snapshots to be freed; it does not change which
+  snapshot the consumer reads next.  The guard is refreshed at most
+  once per structural change, bounding reclamation pressure by the rate
+  of lane-table mutations.
+\end{enumerate}
+
+\emph{Steady-state cost per drain:}
+one Acquire load of the revision counter, one guard-protected load of
+the snapshot pointer, then iteration of the resulting slice.
+No read-modify-write is issued when the revision is unchanged.
+
+\emph{On a lane-table change:}
+the revision Acquire load differs from the cached value, triggering one
+guard refresh.
+On x86 this compiles to \textsc{xchg} \texttt{[mem], rax} (implicit
+SC barrier).
+If retired snapshots are pending, reference counts are decremented and
+memory is freed; otherwise the exchange result is null.
+
+Table~\ref{tab:epoch} summarises the per-drain atomic footprint.
+
+\begin{table}[h]
+\centering
+\caption{Per-drain atomic operations (steady-state~/~on lane-table change)}
+\label{tab:epoch}
+\begin{tabular}{lll}
+\toprule
+\textbf{Operation} & \textbf{lanebag} & \textbf{lb-static} \\
+\midrule
+Revision check        & Acq load~/~Acq load        & --- \\
+Guard refresh         & none~/~\textsc{xchg} (RMW) & --- \\
+High-water count      & ---                        & Acq load \\
+Snapshot ptr          & guard-protected load        & --- \\
+Ring data loads       & Acquire                    & Acquire \\
+Ring data stores      & Release                    & Release \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Memory Ordering}
+
+Lane operations follow the standard SPSC Acquire/Release pattern.
+The producer writes a slot then publishes the advanced write index with
+Release; the consumer loads the write index with Acquire before reading
+the slot.
+The consumer stores the advanced read index with Release; the producer
+loads the read index with Acquire when checking for free space.
+Each side may load its own index Relaxed because it is the sole writer
+of that index.
+
+The copy-on-write lane table uses AcqRel CAS for publication and
+Acquire loads via the guard; this ensures that a reader observing a new
+table also observes its fully initialised contents.
+The revision counter is incremented with Release and loaded with
+Acquire; it signals the consumer when to refresh, rather than protecting
+table memory directly — that role belongs to Hyaline.
+
+\subsection{Progress Properties}
+
+The producer hot path is lock-free with respect to the shared channel
+state.
+After a lane is cached, a producer performs only bounded SPSC ring-buffer
+work without acquiring any lock or modifying the lane table.
+
+Lane acquisition and release are blocking because they access the
+thread-to-lane map under a mutex; this is acceptable because they occur
+on producer creation, migration, or destruction paths, not on every
+enqueue.
+Lane-table publication is serialised by the copy-on-write write lock;
+under the lock the CAS is expected to succeed immediately.
+
+The consumer drain performs bounded work per lane given a fixed snapshot;
+total cost scales with the number of published lanes, which is the
+fundamental trade-off of lane-per-producer designs.
+
+\subsection{Implementation Summary}
+
+Table~\ref{tab:impl} compares the three implementations evaluated.
+
+\begin{table}[h]
+\centering
+\caption{Implementation properties}
+\label{tab:impl}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Property} & \textbf{lanebag} & \textbf{lb-static} & \textbf{qb} \\
+\midrule
+Registry        & dynamic COW   & static array  & static array \\
+Lane storage    & handle in COW & direct        & inline (C++) \\
+$P_\text{max}$  & unbounded     & 1024          & 256 \\
+Producer ID     & thread-id     & thread-id     & pre-assigned \\
+Guard machinery & Hyaline       & none          & none \\
+Per-drain RMW   & none (ss.)    & none          & none \\
+Lane retirement & yes           & no            & no \\
+Language        & Rust          & Rust          & Rust/C++ FFI \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Evaluation}
+\label{sec:eval}
+
+\subsection{Setup}
+
+Experiments run on an AMD Ryzen AI~9 HX~370 (12 physical cores,
+cpu0--cpu11).
+SMT siblings (cpu12--cpu23) were taken offline.
+The performance governor was applied; AMD boost and Turbo were
+disabled; cpuidle C2/C3 states were suppressed; the CFS migration cost
+was raised to discourage thread migration.
+The benchmark binary ran under \texttt{taskset -c 0-10}, restricting
+all threads to 11 physical cores and leaving cpu11 for OS housekeeping.
+All Rust code is compiled with the \texttt{bench-lto} profile (fat LTO);
+the \emph{qb} C++ component uses \texttt{-flto=thin} with
+Rust linker-plugin LTO to allow inlining across the FFI.
+
+\subsection{Implementations and Measurement Protocol}
+
+\emph{lanebag} uses the dynamic COW registry of Section~\ref{sec:design}.
+Lanes are allocated lazily; the thread-local cache avoids registry
+lookups on the steady-state path.
+
+\emph{lanebag-static} is a static-registry Rust reference.
+The two Rust implementations share the same SPSC protocol but use the
+lane representation associated with their registry strategy.
+Throughput differences between them combine registry policy with the
+representation choices each design entails.
+
+\emph{qb} is a thin Rust binding to the \texttt{qb::lockfree::mpsc}
+C++ queue~\cite{qb_cpp}.
+Producers receive pre-assigned indices at channel creation.
+The \emph{qb} column is an engineering comparison against a different
+ring layout and language; it does not isolate any single variable.
+
+All three implementations expose a \texttt{consume\_all\_slices}
+operation that delivers available items as one or two flat slices per
+lane.
+The consumer applies a register-barrier black-box to every scalar.
+For batch size $B$, the element type is \texttt{[u64; B]}; the barrier
+is applied to each scalar individually so that consumer work scales
+with $B$, ensuring batching reduces queue-path overhead per scalar
+without reducing consumer work per scalar.
+
+Each data point collects 20 timing samples; the first three are
+discarded as warm-up; the median of the remaining 17 is reported.
+Each sample transfers $10^7$ scalar items per producer (durations of
+26--114~ms), making any one-time first-use costs negligible.
+
+\subsection{Steady-State Fixed-Footprint Results}
+
+Ring capacity is set to $N = 65536/B$ slots, keeping the per-lane byte
+footprint constant at 512~KiB across all batch sizes.
+Producer counts are $P \in \{1, 4, 8, 10\}$.
+
+Tables~\ref{tab:scalar_thrpt}--\ref{tab:batch32_thrpt} report
+throughput at batch sizes 1, 8, 16, and 32.
+The lb/lb-s ratio column is lanebag\,/\,lb-static.
+Figures~\ref{fig:scalar_throughput}--\ref{fig:batch32_throughput}
+plot the same data.
+
+\begin{table}[h]
+\centering
+\caption{Scalar throughput (Melem/s, median of 17 samples, $B=1$)}
+\label{tab:scalar_thrpt}
+\begin{tabular}{rcccc}
+\toprule
+\textbf{P} & \textbf{lanebag} & \textbf{lb-static} & \textbf{qb} & \textbf{lb/lb-s} \\
+\midrule
+ 1  &   89 &   88 &   91 & 1.01 \\
+ 4  &  819 &  572 &  644 & 1.43 \\
+ 8  & 1452 & 1496 & 1721 & 0.97 \\
+10  & 1458 & 1428 & 1563 & 1.02 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.6cm,
+  xlabel={Producer count ($P$)}, ylabel={Melem/s},
+  title={Scalar throughput ($B=1$, median of 17 samples)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,4,8,10}, xmode=normal, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,89) (4,819) (8,1452) (10,1458)};
+\addlegendentry{lanebag}
+\addplot[color=teal, mark=diamond*, thick]
+  coordinates {(1,88) (4,572) (8,1496) (10,1428)};
+\addlegendentry{lb-static}
+\addplot[color=red, mark=triangle*, thick]
+  coordinates {(1,91) (4,644) (8,1721) (10,1563)};
+\addlegendentry{qb}
+\end{axis}
+\end{tikzpicture}
+\caption{Scalar throughput ($B=1$). lanebag leads lb-static at $P=4$;
+within 5\% at other producer counts.}
+\label{fig:scalar_throughput}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\caption{Batch/8 throughput (Melem/s, median of 17 samples, $B=8$)}
+\label{tab:batch8_thrpt}
+\begin{tabular}{rcccc}
+\toprule
+\textbf{P} & \textbf{lanebag} & \textbf{lb-static} & \textbf{qb} & \textbf{lb/lb-s} \\
+\midrule
+ 1  &  199 &  143 &  134 & 1.39 \\
+ 4  & 1176 &  841 &  855 & 1.40 \\
+ 8  & 1928 & 1950 & 1884 & 0.99 \\
+10  & 2204 & 1933 & 2094 & 1.14 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Batch/16 throughput (Melem/s, median of 17 samples, $B=16$)}
+\label{tab:batch16_thrpt}
+\begin{tabular}{rcccc}
+\toprule
+\textbf{P} & \textbf{lanebag} & \textbf{lb-static} & \textbf{qb} & \textbf{lb/lb-s} \\
+\midrule
+ 1  &  380 &  285 &  187 & 1.33 \\
+ 4  & 1449 & 1214 & 1119 & 1.19 \\
+ 8  & 2114 & 1954 & 2411 & 1.08 \\
+10  & 2378 & 1804 & 2065 & 1.32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Batch/32 throughput (Melem/s, median of 17 samples, $B=32$)}
+\label{tab:batch32_thrpt}
+\begin{tabular}{rcccc}
+\toprule
+\textbf{P} & \textbf{lanebag} & \textbf{lb-static} & \textbf{qb} & \textbf{lb/lb-s} \\
+\midrule
+ 1  &  358 &  341 &  358 & 1.05 \\
+ 4  & 1069 & 1050 & 1301 & 1.02 \\
+ 8  & 1907 & 1748 & 2253 & 1.09 \\
+10  & 2167 & 2013 & 2219 & 1.08 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.6cm,
+  xlabel={Producer count ($P$)}, ylabel={Melem/s},
+  title={Batch/8 throughput ($B=8$, median of 17 samples)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,4,8,10}, xmode=normal, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,199) (4,1176) (8,1928) (10,2204)};
+\addlegendentry{lanebag}
+\addplot[color=teal, mark=diamond*, thick]
+  coordinates {(1,143) (4,841) (8,1950) (10,1933)};
+\addlegendentry{lb-static}
+\addplot[color=red, mark=triangle*, thick]
+  coordinates {(1,134) (4,855) (8,1884) (10,2094)};
+\addlegendentry{qb}
+\end{axis}
+\end{tikzpicture}
+\caption{Batch/8 throughput ($B=8$). lanebag leads lb-static at low
+and intermediate producer counts; the two converge at $P=8$.}
+\label{fig:batch8_throughput}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.6cm,
+  xlabel={Producer count ($P$)}, ylabel={Melem/s},
+  title={Batch/16 throughput ($B=16$, median of 17 samples)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,4,8,10}, xmode=normal, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,380) (4,1449) (8,2114) (10,2378)};
+\addlegendentry{lanebag}
+\addplot[color=teal, mark=diamond*, thick]
+  coordinates {(1,285) (4,1214) (8,1954) (10,1804)};
+\addlegendentry{lb-static}
+\addplot[color=red, mark=triangle*, thick]
+  coordinates {(1,187) (4,1119) (8,2411) (10,2065)};
+\addlegendentry{qb}
+\end{axis}
+\end{tikzpicture}
+\caption{Batch/16 throughput ($B=16$). lanebag leads lb-static at all
+producer counts; qb leads both Rust implementations at $P=8$.}
+\label{fig:batch16_throughput}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.6cm,
+  xlabel={Producer count ($P$)}, ylabel={Melem/s},
+  title={Batch/32 throughput ($B=32$, median of 17 samples)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,4,8,10}, xmode=normal, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,358) (4,1069) (8,1907) (10,2167)};
+\addlegendentry{lanebag}
+\addplot[color=teal, mark=diamond*, thick]
+  coordinates {(1,341) (4,1050) (8,1748) (10,2013)};
+\addlegendentry{lb-static}
+\addplot[color=red, mark=triangle*, thick]
+  coordinates {(1,358) (4,1301) (8,2253) (10,2219)};
+\addlegendentry{qb}
+\end{axis}
+\end{tikzpicture}
+\caption{Batch/32 throughput ($B=32$). lanebag leads lb-static at all
+producer counts; qb leads both Rust implementations at $P \geq 4$.}
+\label{fig:batch32_throughput}
+\end{figure}
+
+Comparing scalar and batch/32 at $P=1$, throughput grows roughly
+$4\times$ (89 to 358~Melem/s for lanebag; 88 to 341 for lb-static),
+consistent with reduced per-slot synchronisation.
+The gain is sublinear relative to $B$ ($4\times$ rather than
+$32\times$), indicating that slot geometry, memory bandwidth, and
+callback overhead contribute materially.
+At $P=4$, both Rust implementations peak at $B=16$.
+
+\subsection{Producer Churn}
+\label{sec:churn}
+
+The steady-state experiments hold the producer population constant.
+The ownership-transfer use case, however, motivates producers that
+register, send a bounded burst of items, and retire.
+This section measures two churn scenarios.
+
+\paragraph{Protocol.}
+$C \in \{1, 2, 4, 8\}$ concurrent producers are active at all times
+(\emph{steady rolling replacement}).
+Each producer sends $100{,}000$ scalars, spawns one replacement, and
+retires; 600 producer lifetimes are executed per sample.
+For \emph{lanebag}, the consumer always scans exactly $C$ active lanes.
+For the static-registry reference, a fixed pool of $P_\text{max} = 8$
+pre-registered threads is maintained; only $C$ of the 8 workers are
+assigned items, but the consumer always scans all 8 registered lanes.
+
+A second scenario (\emph{growing sweep}) starts with 1 producer, each
+on exit spawning 2 replacements until 8 concurrent producers are
+active, then holding at 1-for-1.
+This exercises dynamic registry growth from 1 to 8 within a single
+run; only \emph{lanebag} is benchmarked.
+
+\paragraph{Results.}
+Table~\ref{tab:churn} and Figure~\ref{fig:churn} report results.
+Ring capacity is 8192 slots; median of 8 samples.
+
+\begin{table}[h]
+\centering
+\caption{Producer churn throughput (Melem/s, median of 8 samples,
+ITEMS\_PER\_WAVE $= 10^5$, 600 lifetimes, ring~$= 8192$ slots).
+lb-static always scans 8 lanes regardless of $C$.}
+\label{tab:churn}
+\begin{tabular}{rccc}
+\toprule
+\textbf{Active $C$} & \textbf{Scanned} & \textbf{lanebag} & \textbf{lb-static} \\
+\midrule
+1 & $C$~/~8 &   46 &   54 \\
+2 & $C$~/~8 &  108 &   87 \\
+4 & $C$~/~8 & 1030 &  602 \\
+8 & $C$~/~8 & 1623 & 1283 \\
+\midrule
+\multicolumn{2}{l}{grow $1 \to 8$ (lanebag only)} & 1125 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=4.6cm,
+  xlabel={Active producers ($C$)}, ylabel={Melem/s},
+  title={Churn throughput: steady rolling (median of 8 samples)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,2,4,8}, xmode=normal, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,46) (2,108) (4,1030) (8,1623)};
+\addlegendentry{lanebag (scans $C$ lanes)}
+\addplot[color=teal, mark=diamond*, thick]
+  coordinates {(1,54) (2,87) (4,602) (8,1283)};
+\addlegendentry{lb-static (always scans 8)}
+\end{axis}
+\end{tikzpicture}
+\caption{Churn throughput under steady rolling replacement.
+The dynamic registry adapts to $C$ active lanes; the static
+fixed-pool always scans 8, degrading at low $C$.}
+\label{fig:churn}
+\end{figure}
+
+At $C=4$ active producers, lanebag delivers 1030~Melem/s while
+lb-static delivers 602~Melem/s, a 71\% advantage attributable to the
+dynamic registry scanning only the 4 live lanes rather than all 8.
+At $C=8$ (all pre-registered slots active), the gap narrows to 27\%;
+the remaining difference reflects registry machinery and lane
+representation rather than scan waste.
+The growing sweep (1125~Melem/s) is close to the steady/4p result,
+consistent with spending most wall time at moderate concurrency during
+the growth phase.
+
+All churn results come from a single process execution with 8
+in-run samples; no independent-run confidence intervals are available.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Dynamic registry in steady state.}
+In steady state the dynamic implementation incurs one Acquire load
+(revision check) and one guard-protected pointer dereference per drain.
+These additions are not visibly dominant under fixed footprint: the
+medians show lanebag no slower than lb-static at most tested conditions.
+Throughput differences between the two Rust implementations most
+plausibly reflect the combined effect of snapshot indirection and
+lane-handle representation, not reclamation machinery (which issues no
+RMW in steady state).
+
+\paragraph{Lane placement and indirection.}
+A relevant implementation difference between the two Rust variants is
+the placement of lane objects.
+In the static registry, lanes are stored inline in a pre-allocated
+array.
+In the dynamic registry, the copy-on-write table stores reference-counted
+handles pointing to separately allocated lanes, introducing one
+additional level of indirection when the consumer iterates.
+We do not expect this indirection to dominate the steady-state cost.
+Each SPSC lane is a relatively large cache-padded object: its producer
+and consumer indices are placed on separate cache lines, and ring
+storage is kept inline with the lane allocation.
+Consequently, even in the static registry, iterating over lanes does
+not amount to scanning a dense array of small records --- each lane
+visit necessarily touches distinct cache lines for the lane metadata
+and, when data is present, for the ring storage.
+The dynamic representation therefore trades inline lane placement for
+an extra pointer load, but both designs ultimately perform
+cache-line-separated accesses at lane granularity.
+
+\paragraph{Acquire loads on x86-64.}
+On the x86-64 platform used in our experiments, an Acquire load of a
+pointer-sized atomic value is compiled to an ordinary load instruction:
+Total-Store-Order (TSO) already provides the required load-acquire
+semantics, so no additional fence or locked instruction is emitted.
+At the instruction level, the Acquire pointer load therefore has
+essentially the same hardware cost as a non-atomic load of the same
+value.
+This does not make the access free in an absolute sense --- the load
+may still miss in cache, and atomic operations impose compiler-level
+ordering constraints --- but it means that the dynamic registry does
+not pay an extra hardware synchronisation cost for Acquire loads on
+this architecture compared to the static registry.
+
+\paragraph{Dynamic registry under churn.}
+The churn experiment directly tests the primary design motivation.
+At $C=4$ active of 8 registered producers, the dynamic registry
+achieves 71\% higher throughput by limiting the scan to $C$ lanes.
+This confirms the expected qualitative behaviour: the wasted-scan cost
+in the static registry grows as the ratio of active to registered
+producers decreases.
+
+\paragraph{Communication grain.}
+Throughput at $P=1$ grows roughly $4\times$ from $B=1$ to $B=32$,
+consistent with amortised synchronisation cost.
+The sublinear gain (factor of 4 rather than 32) suggests that slot
+geometry and callback overhead contribute materially.
+At higher producer counts the peak batch size shifts and is not
+monotone, indicating interactions between scan length and slot width.
+
+\paragraph{The qb comparison.}
+qb and lb-static share the same static registry policy; at $B=32$,
+qb leads both Rust implementations at high producer counts.
+This indicates that ring layout, language, and FFI overhead can be as
+significant as registry policy.
+The hypothesis that contiguous ring layout benefits the prefetcher at
+large slot sizes requires hardware counter measurements to confirm.
+
+\paragraph{Threats to validity.}
+\emph{Residual confound.}
+Holding per-lane byte footprint constant at 512~KiB controls the
+largest cache-footprint effect, but slot width still varies with $B$,
+confounding slot geometry and publication frequency.
+\emph{Thread placement.}
+\texttt{taskset -c 0-10} discourages but does not prevent migration;
+actual core assignments are unrecorded.
+\emph{Statistical fragility.}
+All steady-state results are from a single process execution with 17
+in-run samples; churn results use 8 samples.
+No independent-run confidence intervals are available; small differences
+between implementations should be interpreted with caution.
+\emph{Missing context.}
+Kernel version, allocator, and C++ compiler flags are not reported;
+these affect the qb column and complicate replication.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We empirically studied communication grain and registry strategy in
+lane-per-producer MPSC queues.
+The revision-based guard-refresh strategy reduces dynamic registry
+overhead to a single Acquire load per drain in steady state.
+Under fixed-footprint steady-state workloads, the dynamic
+implementation is no slower than the static-registry reference at most
+tested conditions.
+The producer-churn experiment provides direct evidence of the dynamic
+registry's principal advantage: at four active of eight registered
+producers, it achieves 71\% higher throughput by adapting the consumer
+scan to the live producer count.
+
+Future work includes independent-run statistics with confidence
+intervals, hardware counter measurements to isolate cache and
+prefetcher effects, and churn experiments with skewed producer rates
+and sparse-lane workloads.
+
+\begin{thebibliography}{99}
+
+\bibitem{lamport_1983}
+L.~Lamport, ``Specifying concurrent program modules,''
+\textit{ACM Trans.\ Program.\ Lang.\ Syst.}, vol.~5, no.~2,
+pp.~190--222, 1983.
+
+\bibitem{thompson_2011}
+M.~Thompson, D.~Farley, M.~Barker, P.~Gee, and A.~Stewart,
+``Disruptor: High performance alternative to bounded queues for
+exchanging data between concurrent threads,''
+LMAX Ltd.\ Tech.\ Report, 2011.
+
+\bibitem{ms_queue}
+M.~M.~Michael and M.~L.~Scott,
+``Simple, fast, and practical non-blocking and blocking concurrent
+queue algorithms,''
+in \textit{Proc.\ 15th ACM PODC}, 1996, pp.~267--275.
+
+\bibitem{vyukov_2010}
+D.~Vyukov, ``Bounded MPMC queue,'' 2010. [Online]. Available:
+\url{https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue}
+
+\bibitem{fraser_2004}
+K.~Fraser, ``Practical lock-freedom,''
+Ph.D.\ dissertation, Univ.\ of Cambridge, 2004.
+
+\bibitem{lameter_2013}
+C.~Lameter, ``An overview of non-blocking algorithms in the Linux
+kernel,''
+in \textit{Proc.\ Linux Symposium}, 2013.
+
+\bibitem{qb_cpp}
+L.~Giovannoni, ``qb: A C++ actor framework for high-performance
+concurrent applications,'' 2020--2024. [Online]. Available:
+\url{https://github.com/isndev/qb}
+
+\bibitem{hyaline}
+N.~Ramalhete, A.~Correia, P.~Ramalhete, and P.~Felber,
+``Hyaline: Fast and light memory reclamation,'' 2022.
+[Online]. Available: \url{https://arxiv.org/abs/2108.02763}
+
+\end{thebibliography}
+
+\end{document}

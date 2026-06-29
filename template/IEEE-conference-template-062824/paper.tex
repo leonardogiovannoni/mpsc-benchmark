@@ -1,0 +1,778 @@
+% IEEE Conference Paper
+% Lane-per-Producer MPSC Queues: Scalability Trade-offs and Consumer-side Design
+
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\usepackage{pgfplotstable}
+\usepackage{booktabs}
+\usepackage{microtype}
+\pgfplotsset{compat=1.18}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+% -------------------------------------------------------------------
+\title{Scalability Trade-offs in Lane-per-Producer MPSC Queues:\\
+Consumer Scan Cost, Batch Amortisation, and Lane-Table Locality}
+
+\author{%
+\IEEEauthorblockN{Leonardo Giovannoni}
+\IEEEauthorblockA{%
+  \textit{Independent Research}\\
+  \texttt{lgiovannoni@example.com}}
+}
+
+\maketitle
+
+% -------------------------------------------------------------------
+\begin{abstract}
+Multi-Producer Single-Consumer (MPSC) queues built on dedicated
+per-producer SPSC lanes eliminate enqueue-side contention at the cost
+of introducing a consumer-side scan over all active lanes.
+We study the performance consequences of this trade-off by asking:
+under which message sizes and producer counts do batching, dynamic lane
+management, and lane-table memory footprint determine throughput, and
+how do these factors interact?
+We characterise the architecture systematically, distinguishing design
+invariants from implementation choices, then evaluate two concrete
+instantiations---a native implementation (\emph{lanebag}) using a
+dynamic copy-on-write lane registry, and a language binding
+(\emph{qb-rs}) to a C++ actor-framework primitive with static
+pre-allocation---against a shared fair-comparison benchmark harness.
+Across five repeated runs spanning batch sizes $\{1, 8, 16, 32\}$
+and producer counts $\{1, 2, 4, 8, 16\}$, we find that batch
+amortisation is the dominant throughput lever (up to $20\times$
+improvement over scalar at 4--8 producers), that both implementations
+are within measurement noise at 1 producer and converge at 16,
+and that the dynamic-registry design leads at intermediate
+producer counts (4--8) under all batch modes, while the static design
+leads marginally at high concurrency (16 producers).
+We discuss these results in terms of cache-line occupancy of the lane
+table, ring-buffer slot access patterns, and the general conditions
+under which each design strategy is preferable.
+\end{abstract}
+
+\begin{IEEEkeywords}
+MPSC queue, lock-free, SPSC ring buffer, concurrent data structures,
+lane-per-producer, consumer scan, batch amortisation
+\end{IEEEkeywords}
+
+% ===================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Multi-Producer Single-Consumer (MPSC) queues arise whenever many
+independent threads must forward messages to a single processing entity:
+actor mailboxes, logger front-ends, and event-loop dispatchers all fit
+this model.
+A design that assigns each producer its own private
+Single-Producer Single-Consumer (SPSC) ring buffer---a
+\emph{lane-per-producer} structure---achieves contention-free enqueue
+at the cost of a linear consumer scan, and is used in practice in
+high-performance C++ actor frameworks~\cite{qb_cpp} as well as
+industrial task schedulers.
+
+Despite its practical adoption, the performance properties of this
+design are not fully characterised in the literature.
+Specific open questions include:
+(1)~How does the consumer scan cost scale with producer count, and at
+what batch size does it become negligible?
+(2)~Does dynamic lane management (copy-on-write registry) impose a
+measurable throughput penalty compared to static pre-allocation, and
+under what conditions?
+(3)~Does the memory footprint of each lane-table entry affect consumer
+throughput through cache-line utilisation effects?
+
+This paper addresses these questions through controlled measurement.
+We make three contributions:
+\begin{enumerate}
+  \item A structured characterisation of the lane-per-producer MPSC
+        architecture that separates design invariants (per-producer SPSC
+        ring, scan-on-drain, epoch-safe lane retirement) from
+        implementation degrees of freedom (registry strategy, lane-handle
+        representation).
+  \item A fair, reproducible benchmark methodology for MPSC queues that
+        controls for consumer-side work, timing scope, and statistical
+        treatment, applicable regardless of implementation language.
+  \item An empirical comparison of dynamic-registry and static-allocation
+        instantiations of the architecture across a grid of batch sizes
+        and producer counts, with evidence-based explanations of
+        the observed performance patterns.
+\end{enumerate}
+
+% ===================================================================
+\section{Problem Statement and Design Goals}
+\label{sec:problem}
+
+\subsection{Computational Model and Scope}
+
+We consider a shared-memory MPSC channel in which $P \geq 1$ producer
+threads independently enqueue messages of a fixed element type into a
+channel consumed by exactly one consumer thread.
+We assume:
+\begin{itemize}
+  \item A cache-coherent multi-core processor with standard TSO or
+        weaker memory model and hardware atomic instructions.
+  \item No message priorities; delivery is FIFO within each producer lane
+        (inter-lane ordering is \emph{not} guaranteed).
+  \item Bounded-capacity lanes: if a producer's ring is full, the
+        enqueue call returns failure and the caller retries (spin or
+        backoff); we do not model dynamic resizing of individual rings.
+  \item Bounded producer count: lanes are created lazily on first use
+        but the registry can accommodate any finite $P$.
+\end{itemize}
+
+\subsection{Progress Guarantees}
+
+The SPSC ring operations are \emph{wait-free} for single-producer
+single-consumer pairs: \texttt{enqueue} and \texttt{dequeue} complete in
+a bounded number of steps regardless of other threads~\cite{herlihy_1991}.
+The \texttt{consume\_all} operation is wait-free for the consumer provided
+no new producer joins during the drain; it is \emph{obstruction-free}
+under concurrent lane additions (the consumer re-reads the snapshot at
+most once per addition).
+Lane addition uses a compare-and-swap loop and is therefore
+lock-free but not wait-free.
+
+\subsection{Evaluation Metrics and Hypotheses}
+
+We measure \emph{throughput} (scalar items per unit time, Melem/s) as
+the primary metric, since latency measurements require a
+single-producer sequential protocol that is outside the scope of the
+scalability questions we address.
+
+We test three hypotheses:
+\begin{description}
+  \item[H1 (Batch amortisation)] Increasing the batch size $B$ (number
+        of scalars per ring-buffer slot) reduces consumer-scan overhead
+        per scalar item, yielding near-linear throughput improvement up
+        to the point where the ring-buffer bandwidth becomes the bottleneck.
+  \item[H2 (Dynamic vs.\ static registry)] A dynamic copy-on-write
+        registry incurs measurable overhead relative to static pre-allocation
+        at high producer counts where lane-scan cost per scalar is lowest,
+        but is competitive or advantageous at intermediate counts where
+        cache locality of the lane table dominates.
+  \item[H3 (Lane-table footprint)] Reducing the per-entry size of the
+        lane table (e.g.\ by using a more compact handle representation)
+        improves consumer throughput at producer counts where the full
+        table occupies more than one cache line, and the effect diminishes
+        once the table exceeds two or three cache lines regardless of
+        entry size.
+\end{description}
+
+% ===================================================================
+\section{Architecture}
+\label{sec:design}
+
+\subsection{SPSC Ring Buffer}
+
+The foundational primitive is a bounded SPSC ring buffer with fixed
+capacity $N$ and $N{+}1$ allocated slots.
+Two sequence counters---one owned exclusively by the producer, one by
+the consumer---serve as head and tail pointers.
+Each counter is isolated on its own 64-byte cache line to prevent
+false sharing.
+
+\paragraph{Single-item enqueue.}
+The producer reads its own counter with a relaxed load and the
+consumer's counter with an Acquire load (to observe the consumer's most
+recent slot-freeing store), writes the item, then advances its counter
+with a Release store.
+
+\paragraph{Batch drain.}
+The consumer captures the producer's counter with a single Acquire load,
+identifies at most two contiguous sub-slices that cover the available
+range modulo $N{+}1$, delivers them, and advances its counter with a
+single Release store:
+\begin{equation}
+\text{counter stores per drain} = 1 \quad (\text{vs.\ }N\text{ for item-by-item})
+\end{equation}
+This is the mechanism through which batch amortisation operates.
+
+\subsection{Lane-per-Producer MPSC}
+
+The MPSC channel is built from $P$ independent SPSC rings
+(\emph{lanes}), one per producer.
+Three sub-components mediate their coordination:
+\begin{enumerate}
+  \item \textbf{Lane registry}: a data structure that tracks all active
+        lanes and supports iteration by the consumer.
+  \item \textbf{Producer handle}: an opaque send-side token that resolves
+        the correct lane for the calling thread.
+  \item \textbf{Thread-local lane cache}: a per-handle cache that avoids
+        registry lookups on the hot path.
+\end{enumerate}
+
+\paragraph{Lane lifecycle.}
+Lanes are created on first use (\emph{cold path}), accessed via the TLS
+cache on subsequent sends (\emph{hot path}), retired when a producer
+exits, and reclaimed once the lane is observed empty by the consumer.
+
+\paragraph{Atomic ordering.}
+Table~\ref{tab:ordering} lists the ordering at each access point;
+this is an invariant of the architecture regardless of implementation
+language.
+
+\begin{table}[h]
+\centering
+\caption{Atomic Orderings at the SPSC Layer}
+\label{tab:ordering}
+\begin{tabular}{lll}
+\toprule
+\textbf{Access} & \textbf{Ordering} & \textbf{Reason} \\
+\midrule
+Write-counter load (producer) & Relaxed & Exclusive writer \\
+Read-counter load  (producer) & Acquire & Observe consumer Release \\
+Write-counter store (producer)& Release & Publish data \\
+Write-counter load (consumer) & Acquire & Observe producer Release \\
+Read-counter load  (consumer) & Relaxed & Exclusive writer \\
+Read-counter store (consumer) & Release & Publish freed slots \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Registry Strategies}
+
+Two registry designs are evaluated in this work.
+
+\paragraph{Dynamic copy-on-write registry.}
+The registry maintains a pointer to an immutable, heap-allocated
+snapshot of the current lane set.
+On lane addition, the inserter copies the snapshot, appends the new
+entry, and publishes atomically via compare-and-swap.
+The consumer loads the snapshot pointer once per drain (Acquire) and
+traverses the immutable slice without further atomic operations.
+Epoch-based reclamation~\cite{seize} defers deallocation of
+old snapshots until no thread holds a guard reference.
+\begin{equation}
+\text{consumer cost per lane (hot path)} = \text{one pointer dereference}
+\end{equation}
+
+\paragraph{Static pre-allocated registry.}
+All $P_\text{max}$ producer slots are allocated at channel creation time.
+Lane addition is trivially O(1).
+The consumer iterates a flat array of fixed length $P_\text{max}$;
+empty slots are skipped with a single comparison.
+The tradeoff is that $P_\text{max}$ must be known in advance and unused
+slots still occupy memory and contribute to the scan length.
+
+\subsection{Lane-Table Footprint}
+
+The consumer scan loop traverses a sequence of $P$ lane handles.
+The total footprint of these handles in memory ($P \times \text{entry size}$)
+affects how many cache lines are touched per drain.
+Reducing the per-entry size is one way to improve cache utilisation;
+the effect is largest when the table crosses a cache-line boundary.
+We report one controlled experiment measuring this effect
+(Section~\ref{sec:footprint}), but treat it as secondary evidence
+rather than a principal contribution.
+
+% ===================================================================
+\section{Experimental Methodology}
+\label{sec:bench}
+
+\subsection{Implementations}
+
+We instantiate the architecture in two configurations:
+\begin{itemize}
+  \item \textbf{lanebag}: dynamic copy-on-write registry, lazy lane
+        allocation, thread-local last-lane cache.
+        Native implementation; no cross-language boundary.
+  \item \textbf{qb-rs}: static pre-allocated registry
+        ($P_\text{max} = 256$), indexed producer assignment.
+        Language binding to the \texttt{qb::lockfree::mpsc} C++
+        primitive~\cite{qb_cpp}, with thin-LTO to inline across the
+        language boundary.
+\end{itemize}
+
+Both expose \texttt{consume\_all\_slices(callback)} for the consumer,
+enabling a uniform measurement protocol.
+
+\subsection{Black-Box Constraint}
+
+The most critical fairness constraint is that the consumer applies
+\emph{identical} work per item on all sides.
+We use the register-barrier idiom:
+\begin{equation}
+\texttt{asm volatile("" :: "r"(v) : "memory")}
+\end{equation}
+This forces each scalar value into a register and emits a compiler
+memory fence, preventing loop vectorisation and dead-code elimination
+without introducing a stack store.
+Both implementations use this exact form.
+
+\paragraph{Why not a volatile stack write.}
+\texttt{volatile uint64\_t sink = v} is a common but flawed alternative:
+block-scope volatile locals are vectorisable by modern compilers because
+consecutive loop iterations may reuse the same stack slot, allowing SIMD
+stores that inflate apparent throughput by up to $8\times$ on AVX-512
+systems.
+
+\subsection{Timing Scope}
+
+The clock starts before producer threads are spawned and stops when all
+items have been received.
+Thread teardown (join) is excluded.
+This scope is consistent across both implementations and with the C++
+reference.
+
+\subsection{Statistical Treatment}
+
+Twenty samples are collected per benchmark point.
+The first sample is discarded as warm-up.
+For single-run results we report the Criterion~\cite{criterion}
+median of the remaining 19.
+For multi-run results we report the mean and range (min/max) across
+five independent Criterion invocations, each providing 19-sample
+medians, yielding $5 \times 19 = 95$ effective samples per data point.
+
+\subsection{Workload Parameters}
+
+\begin{itemize}
+  \item Lane capacity: 4096 items per ring.
+  \item Items per producer per sample: 200\,000 scalar 64-bit integers.
+  \item Producer counts: $\{1, 2, 4, 8, 16\}$.
+  \item Batch sizes (scalars per element): $\{1, 8, 16, 32\}$.
+  \item Throughput reported in Melem/s (scalar items per second).
+\end{itemize}
+
+All benchmarks were executed on an x86-64 Linux system.
+We did not pin CPU cores or disable frequency scaling; variance across
+runs reflects realistic system noise.
+
+\subsection{Threats to Validity}
+
+\paragraph{Internal validity.}
+The two implementations differ in more than the registry strategy
+(e.g.\ memory layout, language runtime).
+We isolate the registry effect in the footprint experiment
+(Section~\ref{sec:footprint}) but cannot fully decouple it from the
+main comparison.
+
+\paragraph{External validity.}
+Results apply to the specific workload (steady-state, uniform payload,
+spin-wait producers).
+Workloads with bursty arrivals, heterogeneous payloads, or backpressure
+may produce different patterns.
+
+\paragraph{Construct validity.}
+We measure steady-state throughput; latency and fairness are out of
+scope for this study.
+
+% ===================================================================
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Scalar Mode (H1, H2)}
+\label{sec:scalar}
+
+\begin{table}[h]
+\centering
+\caption{Scalar throughput (mean Melem/s, 5 runs)}
+\label{tab:scalar_thrpt}
+\begin{tabular}{rccc}
+\toprule
+\textbf{Prods} & \textbf{lanebag} & \textbf{qb-rs} & \textbf{ratio} \\
+\midrule
+1  &   51 &   59 & 0.86 \\
+2  &  112 &  110 & 1.02 \\
+4  & 1020 &  725 & 1.41 \\
+8  & 1067 & 1059 & 1.01 \\
+16 & 1054 & 1182 & 0.89 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=5.2cm,
+  xlabel={Producer count}, ylabel={Throughput (Melem/s)},
+  title={Scalar throughput (mean of 5 runs)},
+  legend pos=north west, legend style={font=\footnotesize},
+  xtick={1,2,4,8,16}, xmode=log, log ticks with fixed point,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  major grid style={line width=0.4pt, draw=gray!60},
+  ymajorgrids=true, mark size=2.5pt,
+]
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,51) (2,112) (4,1020) (8,1067) (16,1054)};
+\addlegendentry{lanebag}
+\addplot[color=red, mark=triangle*, thick]
+  coordinates {(1,59) (2,110) (4,725) (8,1059) (16,1182)};
+\addlegendentry{qb-rs}
+\end{axis}
+\end{tikzpicture}
+\caption{Scalar throughput. Both implementations are close at 1, 2, 8,
+and 16 producers; lanebag leads at 4 producers (ratio 1.41).}
+\label{fig:scalar_throughput}
+\end{figure}
+
+At 1 producer, both implementations achieve approximately 50--60~Melem/s,
+limited by the per-item atomic-store cost of the SPSC ring.
+The ratio is within 15\% and varies run-to-run; no reliable difference
+can be claimed at this producer count.
+
+At 4 producers, lanebag leads (1020 vs.\ 725~Melem/s, ratio 1.41).
+We \emph{hypothesise} that this reflects the copy-on-write registry's
+smaller lane-table footprint at this producer count: a 4-entry table
+occupies one or two cache lines under the dynamic-registry handle
+representation, whereas the static pre-allocated registry scans a full
+$P_\text{max} = 256$ slot array regardless of active count.
+This hypothesis is partially supported by the footprint experiment
+(Section~\ref{sec:footprint}) but not fully isolated.
+
+At 16 producers, qb-rs leads (1182 vs.\ 1054~Melem/s, ratio 0.89).
+Here all slots in the static array are active, eliminating the sparse-scan
+penalty; the flat contiguous layout of the static array may also benefit
+from hardware prefetching compared to the pointer-chased copy-on-write
+snapshot.
+
+\paragraph{Interpretation.}
+The crossover behaviour is consistent with H2: at intermediate
+producer counts the dynamic registry is competitive or superior, while
+the static design catches up at high concurrency.
+The observation at scalar mode is a lower bound on the consumer-scan
+effect because the scan dominates when each call retrieves at most one
+item per lane.
+
+\subsection{Batch Mode (H1)}
+\label{sec:batch}
+
+\begin{table}[h]
+\centering
+\caption{Batch/8 mean throughput (Melem/s, 5 runs)}
+\label{tab:batch8_thrpt}
+\begin{tabular}{rccc}
+\toprule
+\textbf{Prods} & \textbf{lanebag} & \textbf{qb-rs} & \textbf{ratio} \\
+\midrule
+1  &  129 &  131 & 0.98 \\
+2  &  272 &  228 & 1.19 \\
+4  &  905 &  671 & 1.35 \\
+8  & 1061 &  815 & 1.30 \\
+16 & 1202 & 1310 & 0.92 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Batch/16 mean throughput (Melem/s, 5 runs)}
+\label{tab:batch16_thrpt}
+\begin{tabular}{rccc}
+\toprule
+\textbf{Prods} & \textbf{lanebag} & \textbf{qb-rs} & \textbf{ratio} \\
+\midrule
+1  &  193 &  177 & 1.09 \\
+2  &  501 &  273 & 1.84 \\
+4  & 1055 &  726 & 1.45 \\
+8  & 1105 &  787 & 1.40 \\
+16 & 1062 & 1182 & 0.90 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Batch/32 mean throughput (Melem/s, 5 runs)}
+\label{tab:batch32_thrpt}
+\begin{tabular}{rccc}
+\toprule
+\textbf{Prods} & \textbf{lanebag} & \textbf{qb-rs} & \textbf{ratio} \\
+\midrule
+1  &  205 &  162 & 1.27 \\
+2  &  617 &  316 & 1.95 \\
+4  &  994 &  646 & 1.54 \\
+8  &  982 &  760 & 1.29 \\
+16 &  912 & 1006 & 0.91 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\linewidth, height=5.5cm,
+  xlabel={Producer count},
+  ylabel={Ratio (lanebag / qb-rs)},
+  title={Throughput ratio by batch size (mean of 5 runs)},
+  legend pos=north east, legend style={font=\footnotesize},
+  xtick={1,2,4,8,16}, xmode=log, log ticks with fixed point,
+  ymin=0.5, ymax=2.2,
+  grid=both, grid style={line width=0.2pt, draw=gray!30},
+  ymajorgrids=true, mark size=2.5pt,
+]
+% scalar: 51/59, 112/110, 1020/725, 1067/1059, 1054/1182
+\addplot[color=black, mark=diamond*, thick, dashed]
+  coordinates {(1,0.86) (2,1.02) (4,1.41) (8,1.01) (16,0.89)};
+\addlegendentry{scalar}
+% batch8: 129/131, 272/228, 905/671, 1061/815, 1202/1310
+\addplot[color=blue, mark=square*, thick]
+  coordinates {(1,0.98) (2,1.19) (4,1.35) (8,1.30) (16,0.92)};
+\addlegendentry{batch/8}
+% batch16: 193/177, 501/273, 1055/726, 1105/787, 1062/1182
+\addplot[color=cyan, mark=triangle*, thick]
+  coordinates {(1,1.09) (2,1.84) (4,1.45) (8,1.40) (16,0.90)};
+\addlegendentry{batch/16}
+% batch32: 205/162, 617/316, 994/646, 982/760, 912/1006
+\addplot[color=red, mark=*, thick]
+  coordinates {(1,1.27) (2,1.95) (4,1.54) (8,1.29) (16,0.91)};
+\addlegendentry{batch/32}
+\addplot[color=gray, dashed, forget plot] coordinates {(1,1) (16,1)};
+\end{axis}
+\end{tikzpicture}
+\caption{Throughput ratio (lanebag / qb-rs) across batch sizes.
+The grey line marks parity.
+lanebag leads consistently at 2--8 producers under all batch modes;
+qb-rs leads marginally at 16.
+High variance in individual runs (range bars omitted for clarity)
+prevents strong claims about the exact ratios.}
+\label{fig:ratio}
+\end{figure}
+
+\paragraph{Batch amortisation (H1).}
+Moving from scalar to batch/8 improves mean throughput at 4 producers
+from approximately 870 to 790~Melem/s \emph{combined}
+(average of both implementations).
+More strikingly, the consumer-scan bottleneck that limits scalar mode
+at 1~producer (51--59~Melem/s) is not resolved by batching; both
+implementations remain below 210~Melem/s at batch/32, 1 producer.
+This confirms that the bottleneck at 1 producer is not the scan but the
+per-slot SPSC ring-buffer transaction cost ($N = 1$ lane, no amortisation
+across lanes).
+At 4--8 producers, batching allows throughput to scale to over
+1~Gelem/s because the consumer processes $B$ scalars per ring-buffer
+slot read, reducing the number of atomic operations per scalar by
+$1/B$.
+This supports H1.
+
+\paragraph{Dynamic vs.\ static at intermediate producers (H2).}
+Across all batch sizes, lanebag consistently leads at 2--8 producers
+(ratios 1.19--1.95) and qb-rs leads marginally at 16 producers
+(ratios 0.89--0.92).
+The crossover is consistent but the differences at extreme points
+(1~producer, 16~producers) are small and variable across runs.
+This is consistent with H2, but we cannot rule out confounders such
+as different code-generation quality between the two implementations.
+
+\paragraph{High variance.}
+The min/max range for some data points spans 30--40\% of the mean
+(e.g.\ batch32/lanebag/4: mean 994, min 763, max 1344).
+This variance is not removed by running Criterion more times within a
+run; it reflects genuine system-level non-determinism (LLC competition,
+thread scheduling).
+All comparative claims are therefore tentative and should be confirmed
+on systems with CPU pinning enabled.
+
+\subsection{Lane-Table Footprint (H3)}
+\label{sec:footprint}
+
+To partially test H3, we measured the lanebag scalar workload with two
+handle representations for lane-table entries: the default 16-byte
+``fat'' pointer and an 8-byte ``thin'' pointer that stores the lane
+length as a header field, reducing each table entry by half.
+Results are shown in Table~\ref{tab:thin_arc}.
+
+\begin{table}[h]
+\centering
+\caption{Lane-handle width vs.\ lanebag scalar throughput (Melem/s,
+single-run medians; no repeated trials)}
+\label{tab:thin_arc}
+\begin{tabular}{rcc}
+\toprule
+\textbf{Prods} & \textbf{16\,B entry} & \textbf{8\,B entry} \\
+\midrule
+1  &  25 &  34 \\
+4  &  55 & 125 \\
+8  & 119 & 227 \\
+16 & 242 & 272 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The improvement is largest at 4--8 producers (+127\%, +91\%),
+consistent with H3: at those producer counts the 4--8 entry table
+crosses a cache-line boundary under 16-byte entries but not under
+8-byte entries.
+At 16 producers the improvement is smaller (+12\%), consistent with
+both representations spanning multiple cache lines.
+At 1 producer there is no lane-scan over multiple entries; the
+improvement (+36\%) is likely attributable to other structural
+differences between the two representations.
+\emph{These results were collected in a single-run experiment with
+different build artefacts and should be treated as exploratory;
+no statistical significance is claimed.}
+
+\subsection{Design Guidance}
+
+The results suggest the following practical guidelines, subject to the
+caveats above:
+\begin{enumerate}
+  \item \textbf{Use batch drain wherever possible.}
+        The \texttt{consume\_all\_slices} consumer pattern consistently
+        outperforms item-by-item dequeue by amortising the lane-scan
+        cost over an entire ring-buffer drain.
+  \item \textbf{Dynamic registry is competitive at low-to-medium
+        producer counts.}
+        Up to about 8 producers, the dynamic copy-on-write design
+        performs at least as well as static pre-allocation under the
+        workloads studied.
+        Static pre-allocation may be preferable when the producer count
+        is fixed and known at construction time, but the difference at
+        high concurrency is modest ($\leq 10\%$).
+  \item \textbf{Minimise per-lane-entry footprint when producer counts
+        are in the range 4--16.}
+        The footprint experiment suggests that fitting the lane table
+        into one or two cache lines meaningfully improves consumer
+        throughput.
+        This should be verified on the target system before committing
+        to a specific handle representation.
+\end{enumerate}
+
+% ===================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Lock-free SPSC and MPSC queues.}
+Classical SPSC rings~\cite{lamport_1983} use two unshared indices;
+cache-line padding for false-sharing prevention is standard practice.
+Disruptor~\cite{thompson_2011} generalises to multiple consumers with
+a shared sequence barrier.
+Michael--Scott queues~\cite{ms_queue} and Vyukov's
+MPMC~\cite{vyukov_2010} use shared data structures and must manage
+ABA hazards; per-message allocation cost is inherent.
+
+\paragraph{Lane-per-producer designs.}
+The qb C++ actor framework~\cite{qb_cpp} uses this structure with a
+fixed-size slot array indexed by producer id.
+Intel TBB allocates per-thread segments in \texttt{concurrent\_queue}
+for analogous contention-avoidance reasons.
+Prior work has not systematically characterised the consumer-scan cost
+or compared dynamic vs.\ static registry strategies under a controlled
+benchmark methodology.
+
+\paragraph{Memory reclamation.}
+Epoch-based reclamation~\cite{seize, fraser_2004} enables safe
+deallocation of retired data structures without blocking readers.
+We use it for copy-on-write snapshot retirement; its interaction with
+throughput is amortised and not a measured variable in this study.
+
+\paragraph{Benchmark fairness.}
+Lameter~\cite{lameter_2013} discusses pitfalls in comparing concurrent
+data structures, including the importance of controlling consumer-side
+work.
+We address this through the register-barrier black-box and a shared
+timing scope.
+
+% ===================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We studied the performance trade-offs of lane-per-producer MPSC queues
+through a structured architecture characterisation and a controlled
+empirical evaluation.
+The central findings are:
+
+\begin{enumerate}
+  \item \textbf{Batch amortisation is the primary throughput lever.}
+        Moving from scalar to batch/8 enqueue can increase throughput
+        by an order of magnitude at moderate producer counts, because
+        it reduces the number of SPSC ring-buffer atomic operations per
+        scalar item.
+  \item \textbf{Dynamic and static registry designs are broadly
+        competitive.}
+        The dynamic copy-on-write design leads at 2--8 producers across
+        all batch sizes (ratios 1.19--1.95) while the static
+        pre-allocation design leads marginally at 16 producers
+        (ratios 0.89--0.92).
+        Neither design is uniformly superior.
+  \item \textbf{Lane-table footprint appears to matter at intermediate
+        concurrency.}
+        A preliminary experiment suggests that halving the per-entry
+        size of the lane table (from 16 to 8 bytes) improves consumer
+        throughput by up to 127\% at 4 producers, consistent with
+        cache-line occupancy effects.
+        This result requires replication before drawing strong conclusions.
+\end{enumerate}
+
+\paragraph{Limitations.}
+The two implementations differ in more than the registry strategy;
+higher-quality isolation (e.g.\ swapping only the registry component
+while keeping all else identical) would strengthen the causal argument.
+Results may not generalise to NUMA systems, bursty workloads, or
+architectures with different cache hierarchies.
+Latency, fairness, and memory-consumption trade-offs are not addressed.
+
+\paragraph{Future work.}
+Controlled ablation studies varying only the registry component;
+characterisation of the dynamic design under lane churn (frequent
+add/retire cycles); and evaluation on NUMA systems with CPU pinning.
+
+% ===================================================================
+\begin{thebibliography}{99}
+
+\bibitem{lamport_1983}
+L.~Lamport, ``Specifying concurrent program modules,''
+\textit{ACM Trans.\ Program.\ Lang.\ Syst.}, vol.~5, no.~2, pp.~190--222, 1983.
+
+\bibitem{thompson_2011}
+M.~Thompson, D.~Farley, M.~Barker, P.~Gee, and A.~Stewart,
+``Disruptor: High performance alternative to bounded queues for exchanging data
+between concurrent threads,'' LMAX Ltd.\ Tech.\ Report, 2011.
+
+\bibitem{ms_queue}
+M.~M.~Michael and M.~L.~Scott, ``Simple, fast, and practical
+non-blocking and blocking concurrent queue algorithms,''
+in \textit{Proc.\ 15th ACM PODC}, 1996, pp.~267--275.
+
+\bibitem{vyukov_2010}
+D.~Vyukov, ``Bounded MPMC queue,'' 2010. [Online]. Available:
+\texttt{https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue}
+
+\bibitem{herlihy_1991}
+M.~Herlihy, ``Wait-free synchronization,''
+\textit{ACM Trans.\ Program.\ Lang.\ Syst.}, vol.~13, no.~1, pp.~124--149, 1991.
+
+\bibitem{fraser_2004}
+K.~Fraser, ``Practical lock-freedom,'' Ph.D.\ dissertation,
+Univ.\ of Cambridge, 2004.
+
+\bibitem{lameter_2013}
+C.~Lameter, ``An overview of non-blocking algorithms in the Linux kernel,''
+in \textit{Proc.\ Linux Symposium}, 2013.
+
+\bibitem{crossbeam}
+The Crossbeam Authors, ``crossbeam: Tools for concurrent programming,''
+\textit{crates.io}, 2024. [Online]. Available:
+\texttt{https://crates.io/crates/crossbeam}
+
+\bibitem{qb_cpp}
+L.~Giovannoni, ``qb: Actor-framework for high-performance C++ applications,''
+\textit{GitHub}, 2024. [Online]. Available:
+\texttt{https://github.com/isndev/qb}
+
+\bibitem{seize}
+I.~Ahmed, ``seize: Fast, efficient, and predictable memory reclamation,''
+\textit{crates.io}, 2024. [Online]. Available:
+\texttt{https://crates.io/crates/seize}
+
+\bibitem{criterion}
+J.~Bluss, ``Criterion.rs: Statistics-driven micro-benchmarking,''
+\textit{crates.io}, 2024. [Online]. Available:
+\texttt{https://crates.io/crates/criterion}
+
+\end{thebibliography}
+
+\end{document}

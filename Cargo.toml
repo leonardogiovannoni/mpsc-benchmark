@@ -1,0 +1,26 @@
+[workspace]
+members = [
+    "crates/benchmark",
+    "crates/lanebag-static",
+    "crates/qb-rs",
+    "crates/memory-exhaustion",
+]
+exclude = [
+    "old",
+    "old/**",
+    "old2",
+    "old2/**",
+]
+resolver = "3"
+
+# Default bench profile: thin LTO enables inlining across Rust crate boundaries.
+# codegen-units = 1 prevents LLVM from splitting the module.
+[profile.bench]
+lto = "thin"
+codegen-units = 1
+
+# Cross-language LTO profile (Rust <-> C++ via linker-plugin-lto).
+[profile.bench-lto]
+inherits = "bench"
+lto = "fat"
+codegen-units = 1

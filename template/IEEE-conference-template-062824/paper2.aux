@@ -1,0 +1,84 @@
+\relax 
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{}\protected@file@percent }
+\newlabel{sec:intro}{{I}{1}}
+\citation{lamport_1983}
+\citation{ms_queue}
+\citation{vyukov_2010}
+\citation{thompson_2011}
+\citation{qb_cpp}
+\citation{fraser_2004}
+\citation{hyaline}
+\citation{lameter_2013}
+\citation{lamport_1983}
+\@writefile{toc}{\contentsline {section}{\numberline {II}Related Work}{2}{}\protected@file@percent }
+\newlabel{sec:related}{{II}{2}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0a}SPSC ring buffers.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0b}Multi-producer queues.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0c}Disruptor.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0d}Lane-per-producer in practice.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0e}Memory reclamation.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {II-}0f}Benchmark methodology.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {III}Lane-per-Producer MPSC Communication}{2}{}\protected@file@percent }
+\newlabel{sec:design}{{III}{2}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-A}}SPSC Ring as a Data-Path Primitive}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-B}}The MPSC Channel}{2}{}\protected@file@percent }
+\citation{qb_cpp}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-B}0a}Progress properties.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-C}}Registry Strategies}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-C}0a}Dynamic clone-on-write registry.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-C}0b}Static pre-allocated registry.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-D}}Lane-Table Footprint}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Experimental Methodology}{3}{}\protected@file@percent }
+\newlabel{sec:bench}{{IV}{3}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-A}}Implementations Under Evaluation}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-B}}Consumer-Side Work}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-C}}Timing and Statistical Treatment}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-D}}Workload Parameters}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-E}}Reclamation Guard Cost Model}{4}{}\protected@file@percent }
+\newlabel{sec:epoch}{{\mbox  {IV-E}}{4}}
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Per-drain atomic operations (steady-state / on lane-table change)}}{5}{}\protected@file@percent }
+\newlabel{tab:epoch}{{I}{5}}
+\@writefile{toc}{\contentsline {section}{\numberline {V}Experiments and Results}{5}{}\protected@file@percent }
+\newlabel{sec:results}{{V}{5}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Effect of Communication Grain}{5}{}\protected@file@percent }
+\newlabel{sec:grain}{{\mbox  {V-A}}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Scalar throughput (Melem/s, median of 17 samples, batch size 1)}}{5}{}\protected@file@percent }
+\newlabel{tab:scalar_thrpt}{{II}{5}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Scalar throughput (median of 17 samples, batch size 1). lanebag leads at $P=4$ ($1.43\times $) and is within 5\% of lb-static at $P=1$, $P=8$, and $P=10$. At $P=4$ the span is 572--819\nobreakspace  {}Melem/s (43\%).}}{5}{}\protected@file@percent }
+\newlabel{fig:scalar_throughput}{{1}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Batch/8 throughput (Melem/s, median of 17 samples)}}{5}{}\protected@file@percent }
+\newlabel{tab:batch8_thrpt}{{III}{5}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}Dynamic Versus Static Registry}{5}{}\protected@file@percent }
+\newlabel{sec:registry}{{\mbox  {V-B}}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Batch/16 throughput (Melem/s, median of 17 samples)}}{6}{}\protected@file@percent }
+\newlabel{tab:batch16_thrpt}{{IV}{6}}
+\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces Batch/32 throughput (Melem/s, median of 17 samples)}}{6}{}\protected@file@percent }
+\newlabel{tab:batch32_thrpt}{{V}{6}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-C}}Measurement Variability}{6}{}\protected@file@percent }
+\newlabel{sec:variance}{{\mbox  {V-C}}{6}}
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Discussion}{6}{}\protected@file@percent }
+\newlabel{sec:discussion}{{VI}{6}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0a}Registry comparison and per-drain overhead.}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0b}Memory and safety considerations.}{6}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Batch/8 throughput (median of 17 samples). lanebag leads lb-static at low and intermediate producer counts; the two converge at $P=8$. qb is broadly comparable to lb-static across producer counts; see Table\nobreakspace  {}\ref {tab:batch8_thrpt} for values.}}{6}{}\protected@file@percent }
+\newlabel{fig:batch8_throughput}{{2}{6}}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Batch/16 throughput (median of 17 samples). lanebag leads lb-static at all producer counts. qb leads both Rust implementations at $P=8$; see Table\nobreakspace  {}\ref {tab:batch16_thrpt} for values.}}{6}{}\protected@file@percent }
+\newlabel{fig:batch16_throughput}{{3}{6}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0c}The qb large-batch results.}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0d}Communication grain and the batching effect.}{6}{}\protected@file@percent }
+\bibcite{lamport_1983}{1}
+\bibcite{thompson_2011}{2}
+\bibcite{ms_queue}{3}
+\bibcite{vyukov_2010}{4}
+\bibcite{fraser_2004}{5}
+\bibcite{lameter_2013}{6}
+\bibcite{qb_cpp}{7}
+\bibcite{hyaline}{8}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Batch/32 throughput (median of 17 samples). lanebag leads lb-static at all producer counts; qb leads both Rust implementations at higher producer counts. See Table\nobreakspace  {}\ref {tab:batch32_thrpt} for values.}}{7}{}\protected@file@percent }
+\newlabel{fig:batch32_throughput}{{4}{7}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0e}Interpretation of the registry comparison.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0f}Limitations and threats to validity.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Conclusions}{7}{}\protected@file@percent }
+\newlabel{sec:conclusion}{{VII}{7}}
+\@writefile{toc}{\contentsline {section}{References}{7}{}\protected@file@percent }
+\gdef \@abspage@last{7}

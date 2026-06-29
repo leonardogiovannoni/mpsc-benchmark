@@ -1,0 +1,96 @@
+\relax 
+\citation{qb_cpp}
+\citation{herlihy_1991}
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{}\protected@file@percent }
+\newlabel{sec:intro}{{I}{1}}
+\@writefile{toc}{\contentsline {section}{\numberline {II}Problem Statement and Design Goals}{1}{}\protected@file@percent }
+\newlabel{sec:problem}{{II}{1}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-A}}Computational Model and Scope}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-B}}Progress Guarantees}{1}{}\protected@file@percent }
+\citation{seize}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-C}}Evaluation Metrics and Hypotheses}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {III}Architecture}{2}{}\protected@file@percent }
+\newlabel{sec:design}{{III}{2}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-A}}SPSC Ring Buffer}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-A}0a}Single-item enqueue.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-A}0b}Batch drain.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-B}}Lane-per-Producer MPSC}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-B}0a}Lane lifecycle.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-B}0b}Atomic ordering.}{2}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Atomic Orderings at the SPSC Layer}}{2}{}\protected@file@percent }
+\newlabel{tab:ordering}{{I}{2}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-C}}Registry Strategies}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-C}0a}Dynamic copy-on-write registry.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-C}0b}Static pre-allocated registry.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {III-D}}Lane-Table Footprint}{2}{}\protected@file@percent }
+\citation{qb_cpp}
+\citation{criterion}
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Experimental Methodology}{3}{}\protected@file@percent }
+\newlabel{sec:bench}{{IV}{3}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-A}}Implementations}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-B}}Black-Box Constraint}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-B}0a}Why not a volatile stack write.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-C}}Timing Scope}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-D}}Statistical Treatment}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-E}}Workload Parameters}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-F}}Threats to Validity}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-F}0a}Internal validity.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-F}0b}External validity.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-F}0c}Construct validity.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {V}Results and Discussion}{3}{}\protected@file@percent }
+\newlabel{sec:results}{{V}{3}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Scalar Mode (H1, H2)}{3}{}\protected@file@percent }
+\newlabel{sec:scalar}{{\mbox  {V-A}}{3}}
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Scalar throughput (mean Melem/s, 5 runs)}}{3}{}\protected@file@percent }
+\newlabel{tab:scalar_thrpt}{{II}{3}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Scalar throughput. Both implementations are close at 1, 2, 8, and 16 producers; lanebag leads at 4 producers (ratio 1.41).}}{3}{}\protected@file@percent }
+\newlabel{fig:scalar_throughput}{{1}{3}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-A}0a}Interpretation.}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}Batch Mode (H1)}{4}{}\protected@file@percent }
+\newlabel{sec:batch}{{\mbox  {V-B}}{4}}
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Batch/8 mean throughput (Melem/s, 5 runs)}}{4}{}\protected@file@percent }
+\newlabel{tab:batch8_thrpt}{{III}{4}}
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Batch/16 mean throughput (Melem/s, 5 runs)}}{4}{}\protected@file@percent }
+\newlabel{tab:batch16_thrpt}{{IV}{4}}
+\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces Batch/32 mean throughput (Melem/s, 5 runs)}}{4}{}\protected@file@percent }
+\newlabel{tab:batch32_thrpt}{{V}{4}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-B}0a}Batch amortisation (H1).}{4}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Throughput ratio (lanebag / qb-rs) across batch sizes. The grey line marks parity. lanebag leads consistently at 2--8 producers under all batch modes; qb-rs leads marginally at 16. High variance in individual runs (range bars omitted for clarity) prevents strong claims about the exact ratios.}}{4}{}\protected@file@percent }
+\newlabel{fig:ratio}{{2}{4}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-B}0b}Dynamic vs.\ static at intermediate producers (H2).}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-B}0c}High variance.}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-C}}Lane-Table Footprint (H3)}{4}{}\protected@file@percent }
+\newlabel{sec:footprint}{{\mbox  {V-C}}{4}}
+\@writefile{lot}{\contentsline {table}{\numberline {VI}{\ignorespaces Lane-handle width vs.\ lanebag scalar throughput (Melem/s, single-run medians; no repeated trials)}}{4}{}\protected@file@percent }
+\newlabel{tab:thin_arc}{{VI}{4}}
+\citation{lamport_1983}
+\citation{thompson_2011}
+\citation{ms_queue}
+\citation{vyukov_2010}
+\citation{qb_cpp}
+\citation{seize,fraser_2004}
+\citation{lameter_2013}
+\bibcite{lamport_1983}{1}
+\bibcite{thompson_2011}{2}
+\bibcite{ms_queue}{3}
+\bibcite{vyukov_2010}{4}
+\bibcite{herlihy_1991}{5}
+\bibcite{fraser_2004}{6}
+\bibcite{lameter_2013}{7}
+\bibcite{crossbeam}{8}
+\bibcite{qb_cpp}{9}
+\bibcite{seize}{10}
+\bibcite{criterion}{11}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-D}}Design Guidance}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Related Work}{5}{}\protected@file@percent }
+\newlabel{sec:related}{{VI}{5}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0a}Lock-free SPSC and MPSC queues.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0b}Lane-per-producer designs.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0c}Memory reclamation.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0d}Benchmark fairness.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Conclusion}{5}{}\protected@file@percent }
+\newlabel{sec:conclusion}{{VII}{5}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VII-}0a}Limitations.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VII-}0b}Future work.}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{References}{5}{}\protected@file@percent }
+\gdef \@abspage@last{5}

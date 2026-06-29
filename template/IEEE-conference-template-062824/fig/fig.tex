@@ -1,0 +1,68 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usetikzlibrary{arrows.meta,calc}
+
+\begin{document}
+\begin{tikzpicture}[
+    >=Latex,
+    line cap=round,
+    line join=round,
+    font=\large,
+    dashedlink/.style={-Latex},
+    dbl/.style={-Latex}
+]
+
+% ---------- Top array ----------
+\draw (1.4,4.2) rectangle (13.4,5.1);
+
+% Cell separators
+\foreach \x in {4.2,7.0,10.7} {
+    \draw (\x,4.2) -- (\x,5.1);
+}
+
+% Ellipsis in array
+\node at (8.8,4.68) {\Huge $\cdots$};
+
+% ---------- Consumer ----------
+\draw (0.3,3.1) circle (0.45);
+\node at (0.3,3.1) {C};
+
+\draw[dashedlink] (0.3,3.55) -- (0.3,4.65) -- (1.4,4.65);
+
+% ---------- Ring macro ----------
+% args: center x, center y
+\newcommand{\ringqueue}[2]{%
+    \coordinate (O) at (#1,#2);
+
+    % outer and inner circles
+    \draw (O) circle (0.95);
+    \draw (O) circle (0.72);
+
+    % segment dividers
+    \foreach \a in {0,45,90,135,180,225,270,315} {
+        \draw ($(O)+(\a:0.72)$) -- ($(O)+(\a:0.95)$);
+    }
+}
+
+% ---------- Ring queues ----------
+\ringqueue{3.0}{2.75}
+\ringqueue{5.8}{2.75}
+\ringqueue{12.0}{2.75}
+
+% ---------- Links from array to heads ----------
+\draw[dbl] (3.0,4.55) -- (3.0,3.77);
+\draw[dbl] (5.8,4.55) -- (5.8,3.77);
+\draw[dbl] (12.0,4.55) -- (12.0,3.77);
+
+% ---------- Producers ----------
+\foreach \x in {3.0,5.8,12.0} {
+    \draw (\x,0.50) circle (0.45);
+    \node at (\x,0.50) {P};
+    \draw[dashedlink] (\x,0.95) -- (\x,1.80);
+}
+
+% ---------- Ellipsis between queues ----------
+\node at (8.8,2.75) {\Huge $\cdots$};
+\node at (8.8,0.95) {\Huge $\cdots$};
+
+\end{tikzpicture}
+\end{document}

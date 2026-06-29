@@ -1,0 +1,17 @@
+/target/
+**/target/
+
+/old/
+/old/**
+
+**/.vscode/
+
+*.o
+*.so
+*.dylib
+*.dll
+*.exe
+*.a
+*.log
+*.profraw
+*.profdata

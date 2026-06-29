@@ -1,0 +1,98 @@
+\relax 
+\citation{lamport_1983}
+\citation{ms_queue}
+\citation{vyukov_2010}
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{}\protected@file@percent }
+\newlabel{sec:intro}{{I}{1}}
+\@writefile{toc}{\contentsline {section}{\numberline {II}Related Work}{1}{}\protected@file@percent }
+\newlabel{sec:related}{{II}{1}}
+\citation{thompson_2011}
+\citation{qb_cpp}
+\citation{fraser_2004}
+\citation{fraser_2004}
+\citation{hyaline}
+\citation{lameter_2013}
+\citation{hyaline}
+\citation{hyaline}
+\@writefile{toc}{\contentsline {section}{\numberline {III}Preliminaries}{2}{}\protected@file@percent }
+\newlabel{sec:prelim}{{III}{2}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-}0a}System model.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-}0b}Correctness.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-}0c}Notation.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {III-}0d}Safe memory reclamation.}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Lane-per-Producer Design}{2}{}\protected@file@percent }
+\newlabel{sec:design}{{IV}{2}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-A}}Overview}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-B}}Thread Identity and Lane Assignment}{2}{}\protected@file@percent }
+\citation{hyaline}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Steady-state channel layout. Each producer thread $P$ enqueues into its private SPSC ring; the consumer $C$ iterates all published lane handles via the copy-on-write registry array (double-headed arrows) and drains each ring.}}{3}{}\protected@file@percent }
+\newlabel{fig:layout}{{1}{3}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-C}}SPSC Ring Buffer}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-C}0a}Enqueue.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-C}0b}Consume.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-D}}Registry Strategies}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-D}0a}Dynamic clone-on-write registry.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {IV-D}0b}Static pre-allocated registry.}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-E}}Lane Retirement Protocol}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-F}}Reclamation Guard Strategy}{3}{}\protected@file@percent }
+\newlabel{sec:reclaim}{{\mbox  {IV-F}}{3}}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Copy-on-write registry update. Dashed lines show the old snapshot (ghost), which the consumer $C$ is still scanning. Solid lines show the newly published snapshot that adds $\mathrm  {lane}_4$. Old SPSC rings retain their reference counts until the consumer's guard is refreshed and the old snapshot becomes unreachable.}}{4}{}\protected@file@percent }
+\newlabel{fig:cow}{{2}{4}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-G}}Memory Ordering}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Per-drain atomic operations (steady-state\nobreakspace  {}/\nobreakspace  {}on lane-table change)}}{4}{}\protected@file@percent }
+\newlabel{tab:epoch}{{I}{4}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-H}}Progress Properties}{4}{}\protected@file@percent }
+\citation{qb_cpp}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-I}}Implementation Summary}{5}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Implementation properties}}{5}{}\protected@file@percent }
+\newlabel{tab:impl}{{II}{5}}
+\@writefile{toc}{\contentsline {section}{\numberline {V}Evaluation}{5}{}\protected@file@percent }
+\newlabel{sec:eval}{{V}{5}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Setup}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}Implementations and Measurement Protocol}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-C}}Steady-State Fixed-Footprint Results}{5}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Scalar throughput (Melem/s, median of 17 samples, $B=1$)}}{5}{}\protected@file@percent }
+\newlabel{tab:scalar_thrpt}{{III}{5}}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Scalar throughput ($B=1$). lanebag leads lb-static at $P=4$; within 5\% at other producer counts.}}{5}{}\protected@file@percent }
+\newlabel{fig:scalar_throughput}{{3}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Batch/8 throughput (Melem/s, median of 17 samples, $B=8$)}}{5}{}\protected@file@percent }
+\newlabel{tab:batch8_thrpt}{{IV}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces Batch/16 throughput (Melem/s, median of 17 samples, $B=16$)}}{5}{}\protected@file@percent }
+\newlabel{tab:batch16_thrpt}{{V}{5}}
+\@writefile{lot}{\contentsline {table}{\numberline {VI}{\ignorespaces Batch/32 throughput (Melem/s, median of 17 samples, $B=32$)}}{6}{}\protected@file@percent }
+\newlabel{tab:batch32_thrpt}{{VI}{6}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Batch/8 throughput ($B=8$). lanebag leads lb-static at low and intermediate producer counts; the two converge at $P=8$.}}{6}{}\protected@file@percent }
+\newlabel{fig:batch8_throughput}{{4}{6}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-D}}Producer Churn}{6}{}\protected@file@percent }
+\newlabel{sec:churn}{{\mbox  {V-D}}{6}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-D}0a}Protocol.}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {V-D}0b}Results.}{6}{}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Batch/16 throughput ($B=16$). lanebag leads lb-static at all producer counts; qb leads both Rust implementations at $P=8$.}}{6}{}\protected@file@percent }
+\newlabel{fig:batch16_throughput}{{5}{6}}
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces Batch/32 throughput ($B=32$). lanebag leads lb-static at all producer counts; qb leads both Rust implementations at $P \geq 4$.}}{6}{}\protected@file@percent }
+\newlabel{fig:batch32_throughput}{{6}{6}}
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Discussion}{6}{}\protected@file@percent }
+\newlabel{sec:discussion}{{VI}{6}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0a}Dynamic registry in steady state.}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0b}Lane placement and indirection.}{6}{}\protected@file@percent }
+\bibcite{lamport_1983}{1}
+\bibcite{thompson_2011}{2}
+\bibcite{ms_queue}{3}
+\bibcite{vyukov_2010}{4}
+\@writefile{lot}{\contentsline {table}{\numberline {VII}{\ignorespaces Producer churn throughput (Melem/s, median of 8 samples, ITEMS\_PER\_WAVE $= 10^5$, 600 lifetimes, ring\nobreakspace  {}$= 8192$ slots). lb-static always scans 8 lanes regardless of $C$.}}{7}{}\protected@file@percent }
+\newlabel{tab:churn}{{VII}{7}}
+\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces Churn throughput under steady rolling replacement. The dynamic registry adapts to $C$ active lanes; the static fixed-pool always scans 8, degrading at low $C$.}}{7}{}\protected@file@percent }
+\newlabel{fig:churn}{{7}{7}}
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0c}Acquire loads on x86-64.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0d}Dynamic registry under churn.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0e}Communication grain.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0f}The qb comparison.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{\numberline {\mbox  {VI-}0g}Threats to validity.}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Conclusion}{7}{}\protected@file@percent }
+\newlabel{sec:conclusion}{{VII}{7}}
+\@writefile{toc}{\contentsline {section}{References}{7}{}\protected@file@percent }
+\bibcite{fraser_2004}{5}
+\bibcite{lameter_2013}{6}
+\bibcite{qb_cpp}{7}
+\bibcite{hyaline}{8}
+\gdef \@abspage@last{8}
